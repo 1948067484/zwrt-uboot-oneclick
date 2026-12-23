@@ -1,0 +1,49 @@
+# ZWRT U-Boot 一键刷机工具 · Windows x64
+
+> 开源仓库：https://github.com/1948067484/zwrt-uboot-oneclick  
+> 直接下载已编译的 Windows x64 版：https://github.com/1948067484/zwrt-uboot-oneclick/releases/latest
+
+## 功能
+- 内嵌 `zwrt-uboot` 最新构建 `2656d4c0` 的 **全部 29 款量产机型**单文件安装器（`assets/installers/`）。
+- 支持 **SSH / Telnet 两个按钮切换连接**：切换时自动在 22 / 23 端口间切换；Telnet 为明文，仅建议在可信局域网使用。
+- 支持填写账号、密码，以及 **无密码登录**（勾选“无密码登录”或密码留空）；Telnet 同时兼容需要密码、空密码、以及免登录直接进入 shell 的设备。
+- 自动读取 `/proc/device-tree/compatible`、DT model、`/tmp/sysinfo/*`、`ubus system board`、`/proc/mtd`，自动匹配机型并校验 ARM64 架构与 boot 分区大小；型号不匹配或存在歧义时拒绝刷写。
+- **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致。
+- 一键流程：上传安装器 → 远端 SHA256 校验 → `--check` 只读体检 → 只读时自动加载 `mtd-rw` → `--flash`（Slot B → Slot A → Env + 全分区回读校验）→ 自动下载原厂引导备份到 EXE 同目录 `backups/`。
+- 支持“仅做只读体检 (--check)”与“卸载/还原原厂引导 (--uninstall)”。
+- 若原厂固件下 boot 分区只读：优先加载设备已有 `mtd-rw.ko`；也可把与设备内核完全匹配的 `mtd-rw.ko` 放到 EXE 同目录，工具会自动上传并加载（内核版本不匹配仍会失败，不会强行写入）。
+- 默认不自动重启设备；不修改原厂 Stage-1/Stage-2。
+- 注意：`g100s_17n3` 默认锁死 mtd1 写入，仅支持 TTL 纯内存测试，界面会拒绝一键刷入。
+
+## 使用
+1. 双击 `ZWRT-U-Boot-OneClick-Windows-x64.exe`。
+2. 选择连接方式：`● SSH（加密）` 或 `● Telnet（明文）`；端口默认 22 / 23，可手动改。
+3. 填写设备 IP（默认 `192.168.1.1`）、端口、用户名、密码；无密码设备勾选“无密码登录”。
+4. 点击“自动检测型号”确认匹配结果，或直接点击“一键刷入 U-Boot”。
+5. 原厂固件（例如 DT compatible 为 `zte,133`、型号无法自动识别）请点击“原厂固件刷 U-Boot”，必要时在“原厂固件模式机型”下拉框手动指定机型；工具会校验 boot 分区大小并要求二次确认。
+6. 刷写成功后按提示重启设备；原厂引导备份保存在 EXE 同目录的 `backups/`。
+
+## 重新构建（Linux 交叉编译）
+```bash
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+  -ldflags "-H=windowsgui -s -w" -o zwrt-uboot-oneclick.exe .
+```
+图标/清单资源位于 `app.ico`、`app.manifest`、`rsrc_windows_amd64.syso`。
+
+## 单元/模拟测试
+```bash
+go test boards.go device.go sshclient.go telnetclient.go \
+  boards_test.go ssh_integration_test.go telnet_integration_test.go
+```
+包含 29 款安装器内嵌校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程测试。
+
+## 免责声明与注意事项
+- 本工具会写入设备 Flash 引导分区，存在变砖风险；请仅在**你拥有或已获授权**的设备上使用，并自行承担刷机风险。
+- 使用前请确认设备型号、boot 分区大小与所选安装器完全一致；不确定时先点击“自动检测型号”或“只读体检”。
+- 原厂固件强刷模式（`--force-board`）会绕过 DT compatible 校验，必须人工核对机型与 boot 分区大小。
+- Telnet 为明文传输，仅建议在可信局域网内使用；优先使用 SSH。
+
+## 第三方组件与许可
+- 本项目源代码采用 [MIT License](LICENSE)。
+- `assets/installers/` 中的单文件安装器由 [zwrt-uboot](https://github.com/1948067484/zwrt-uboot) 构建（构建标识 `2656d4c0`），其中 U-Boot 相关代码遵循其上游许可证（见 zwrt-uboot 仓库中的 `COPYING`）。
+- GUI 使用 [github.com/lxn/walk](https://github.com/lxn/walk)，SSH 使用 [golang.org/x/crypto/ssh](https://pkg.go.dev/golang.org/x/crypto/ssh)。

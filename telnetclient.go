@@ -1,0 +1,618 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	telnetIAC  = 255
+	telnetDONT = 254
+	telnetDO   = 253
+	telnetWONT = 252
+	telnetWILL = 251
+	telnetSB   = 250
+	telnetSE   = 240
+	telnetECHO = 1
+	telnetSGA  = 3
+)
+
+var ansiSeqRe = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]")
+
+// telnetDevice 通过一个持久 Telnet shell 会话执行命令，适配 deviceClient 接口。
+type telnetDevice struct {
+	conn net.Conn
+
+	writeMu   sync.Mutex
+	execMu    sync.Mutex
+	closeOnce sync.Once
+
+	mu      sync.Mutex
+	buf     []byte
+	readErr error
+	done    chan struct{}
+	notify  chan struct{}
+}
+
+func newTelnetDevice(conn net.Conn) *telnetDevice {
+	t := &telnetDevice{
+		conn:   conn,
+		done:   make(chan struct{}),
+		notify: make(chan struct{}, 1),
+	}
+	go t.readLoop()
+	return t
+}
+
+func dialTelnet(conf SSHConf) (deviceClient, error) {
+	addr := net.JoinHostPort(conf.Host, conf.Port)
+	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("Telnet 连接 %s 失败：%w", addr, err)
+	}
+	t := newTelnetDevice(conn)
+	if err := t.login(conf); err != nil {
+		_ = t.close()
+		return nil, fmt.Errorf("Telnet 登录失败：%w", err)
+	}
+	return t, nil
+}
+
+func (t *telnetDevice) readLoop() {
+	raw := make([]byte, 4096)
+	// 状态机：0=普通数据，1=收到 IAC，2=收到选项命令，3=SB 子协商，4=SB 中收到 IAC
+	state := 0
+	var verb byte
+	for {
+		n, err := t.conn.Read(raw)
+		if n > 0 {
+			out := make([]byte, 0, n)
+			for _, b := range raw[:n] {
+				switch state {
+				case 0:
+					if b == telnetIAC {
+						state = 1
+					} else {
+						out = append(out, b)
+					}
+				case 1:
+					switch b {
+					case telnetIAC:
+						out = append(out, telnetIAC)
+						state = 0
+					case telnetWILL, telnetWONT, telnetDO, telnetDONT:
+						verb = b
+						state = 2
+					case telnetSB:
+						state = 3
+					default:
+						state = 0
+					}
+				case 2:
+					t.handleNegotiation(verb, b)
+					state = 0
+				case 3:
+					if b == telnetIAC {
+						state = 4
+					}
+				case 4:
+					if b == telnetSE {
+						state = 0
+					} else if b != telnetIAC {
+						state = 3
+					}
+				}
+			}
+			if len(out) > 0 {
+				t.appendData(out)
+			}
+		}
+		if err != nil {
+			t.mu.Lock()
+			t.readErr = err
+			t.mu.Unlock()
+			close(t.done)
+			return
+		}
+	}
+}
+
+func (t *telnetDevice) handleNegotiation(verb, opt byte) {
+	switch verb {
+	case telnetDO:
+		if opt == telnetSGA {
+			t.writeTelnetReply(telnetWILL, opt)
+		} else {
+			t.writeTelnetReply(telnetWONT, opt)
+		}
+	case telnetWILL:
+		if opt == telnetECHO || opt == telnetSGA {
+			t.writeTelnetReply(telnetDO, opt)
+		} else {
+			t.writeTelnetReply(telnetDONT, opt)
+		}
+	}
+}
+
+func (t *telnetDevice) writeTelnetReply(a, b byte) {
+	_ = t.writeBytes([]byte{telnetIAC, a, b})
+}
+
+func (t *telnetDevice) appendData(p []byte) {
+	t.mu.Lock()
+	t.buf = append(t.buf, p...)
+	t.mu.Unlock()
+	select {
+	case t.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (t *telnetDevice) writeBytes(p []byte) error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	_ = t.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	for len(p) > 0 {
+		n, err := t.conn.Write(p)
+		if err != nil {
+			return err
+		}
+		p = p[n:]
+	}
+	return nil
+}
+
+func (t *telnetDevice) writeString(s string) error {
+	return t.writeBytes([]byte(s))
+}
+
+func (t *telnetDevice) bufLen() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.buf)
+}
+
+func (t *telnetDevice) waitFor(start int, timeout time.Duration, check func([]byte) bool) ([]byte, bool, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		t.mu.Lock()
+		var seg []byte
+		if start < len(t.buf) {
+			seg = append([]byte(nil), t.buf[start:]...)
+		}
+		rerr := t.readErr
+		t.mu.Unlock()
+		if check(seg) {
+			return seg, true, nil
+		}
+		if rerr != nil {
+			return seg, false, fmt.Errorf("连接已断开：%v", rerr)
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return seg, false, nil
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-t.notify:
+			stopTimer(timer)
+		case <-t.done:
+			stopTimer(timer)
+		case <-timer.C:
+			return seg, false, nil
+		}
+	}
+}
+
+func stopTimer(t *time.Timer) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+}
+
+func (t *telnetDevice) login(conf SSHConf) error {
+	waitPrompt := func(start int, timeout time.Duration) ([]byte, bool, error) {
+		return t.waitFor(start, timeout, func(b []byte) bool {
+			s := string(b)
+			return containsLoginPrompt(s) || looksLikeShellPrompt(s) || loginFailed(s)
+		})
+	}
+
+	start := t.bufLen()
+	seg, ok, err := waitPrompt(start, 8*time.Second)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		// 某些 telnetd 需要客户端先发送一次换行才显示提示符。
+		start = t.bufLen()
+		if err := t.writeString("\n"); err != nil {
+			return err
+		}
+		seg, ok, err = waitPrompt(start, 3*time.Second)
+		if err != nil {
+			return err
+		}
+	}
+	if !ok {
+		if len(seg) == 0 {
+			return errors.New("等待登录提示超时，连接可能不是 Telnet 服务")
+		}
+		return fmt.Errorf("未识别到登录提示：%s", tailText(seg, 160))
+	}
+	if loginFailed(string(seg)) {
+		return fmt.Errorf("登录被拒绝：%s", tailText(seg, 160))
+	}
+	if looksLikeShellPrompt(string(seg)) && !containsLoginPrompt(string(seg)) {
+		return t.setupShell()
+	}
+
+	// 发送账号（支持默认 root 或手动填写的任意账号）。
+	userStart := t.bufLen()
+	if err := t.writeString(conf.User + "\n"); err != nil {
+		return err
+	}
+	seg, ok, err = t.waitFor(userStart, 8*time.Second, func(b []byte) bool {
+		s := string(b)
+		return containsPasswordPrompt(s) || looksLikeShellPrompt(s) || loginFailed(s)
+	})
+	if err != nil {
+		return err
+	}
+	if loginFailed(string(seg)) {
+		return fmt.Errorf("账号被拒绝：%s", tailText(seg, 160))
+	}
+	if containsPasswordPrompt(string(seg)) {
+		// 密码允许为空：无密码设备会直接回车，服务端仍可进入 shell。
+		passStart := t.bufLen()
+		if err := t.writeString(conf.Password + "\n"); err != nil {
+			return err
+		}
+		seg, _, err = t.waitFor(passStart, 8*time.Second, func(b []byte) bool {
+			s := string(b)
+			return loginFailed(s) || looksLikeShellPrompt(s)
+		})
+		if err != nil {
+			return err
+		}
+		if loginFailed(string(seg)) {
+			return fmt.Errorf("密码校验失败：%s", tailText(seg, 160))
+		}
+	} else if !looksLikeShellPrompt(string(seg)) {
+		// 无密码 telnetd 可能直接进入 shell，也可能再次显示 login:。
+		if containsLoginPrompt(string(seg)) {
+			return fmt.Errorf("账号校验未通过：%s", tailText(seg, 160))
+		}
+		if !ok {
+			return fmt.Errorf("等待密码提示或 shell 超时：%s", tailText(seg, 160))
+		}
+	}
+	return t.setupShell()
+}
+
+func (t *telnetDevice) setupShell() error {
+	// 关闭回显并清空提示符，便于后续命令帧稳定解析。
+	_, _, err := t.runCmd("stty -echo 2>/dev/null; export TERM=dumb; export PS1=''; export PS2=''; true", 10*time.Second)
+	if err != nil {
+		t.mu.Lock()
+		tail := tailText(t.buf, 200)
+		t.mu.Unlock()
+		return fmt.Errorf("未能进入可用的 shell（%v）；最后输出：%s", err, tail)
+	}
+	return nil
+}
+
+func containsLoginPrompt(s string) bool {
+	low := strings.ToLower(s)
+	return strings.Contains(low, "login:") || strings.Contains(low, "username:") || strings.Contains(low, "user name:")
+}
+
+func containsPasswordPrompt(s string) bool {
+	return strings.Contains(strings.ToLower(s), "password:")
+}
+
+func loginFailed(s string) bool {
+	low := strings.ToLower(s)
+	return strings.Contains(low, "login incorrect") ||
+		strings.Contains(low, "authentication failed") ||
+		strings.Contains(low, "login failed") ||
+		strings.Contains(low, "invalid password") ||
+		strings.Contains(low, "incorrect password") ||
+		strings.Contains(low, "access denied")
+}
+
+func looksLikeShellPrompt(s string) bool {
+	tail := strings.TrimRight(s, " \t\r\n")
+	if tail == "" {
+		return false
+	}
+	last := tail[len(tail)-1]
+	return last == '#' || last == '$'
+}
+
+func tailText(b []byte, n int) string {
+	s := normalizeTerminalOutput(string(b))
+	if len(s) > n {
+		s = s[len(s)-n:]
+	}
+	return strings.TrimSpace(s)
+}
+
+func randomToken() string {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return strconv.FormatInt(time.Now().UnixNano(), 16)
+}
+
+func normalizeTerminalOutput(s string) string {
+	s = ansiSeqRe.ReplaceAllString(s, "")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	// 去掉 telnet 终端常见的退格覆盖痕迹。
+	s = stripBackspaces(s)
+	return strings.Trim(s, "\n")
+}
+
+func stripBackspaces(s string) string {
+	if !strings.ContainsRune(s, '\b') {
+		return s
+	}
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r == '\b' {
+			if len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+			continue
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+func (t *telnetDevice) execFramed(cmd string, timeout time.Duration, onLine func(string)) (string, int, error) {
+	tok := randomToken()
+	begMarker := "__ZWRT_" + tok + "_BEG__"
+	endPrefix := "__ZWRT_" + tok + "_END_"
+	parse := func(b []byte) (string, int, bool) {
+		bi := bytes.Index(b, []byte(begMarker))
+		if bi < 0 {
+			return "", 0, false
+		}
+		after := b[bi+len(begMarker):]
+		ei := bytes.Index(after, []byte(endPrefix))
+		if ei < 0 {
+			return "", 0, false
+		}
+		tail := after[ei+len(endPrefix):]
+		ci := bytes.Index(tail, []byte("__"))
+		if ci < 0 {
+			return "", 0, false
+		}
+		rcStr := string(tail[:ci])
+		if rcStr == "" || strings.Trim(rcStr, "0123456789") != "" {
+			return "", 0, false
+		}
+		rc, err := strconv.Atoi(rcStr)
+		if err != nil {
+			return "", 0, false
+		}
+		return string(after[:ei]), rc, true
+	}
+
+	start := t.bufLen()
+	var sb strings.Builder
+	sb.WriteString("printf '\\137\\137ZWRT_" + tok + "_BEG\\137\\137\\n'\n")
+	sb.WriteString("{\n")
+	sb.WriteString(cmd)
+	if !strings.HasSuffix(cmd, "\n") {
+		sb.WriteString("\n")
+	}
+	sb.WriteString("}\n")
+	sb.WriteString("__zwrt_rc=$?\n")
+	sb.WriteString("printf '\\137\\137ZWRT_" + tok + "_END_%s\\137\\137\\n' \"$__zwrt_rc\"\n")
+	if err := t.writeString(sb.String()); err != nil {
+		return "", -1, err
+	}
+
+	seg, ok, err := t.waitFor(start, timeout, func(b []byte) bool {
+		_, _, good := parse(b)
+		return good
+	})
+	if err != nil {
+		return normalizeTerminalOutput(string(seg)), -1, err
+	}
+	if !ok {
+		return normalizeTerminalOutput(string(seg)), -1, fmt.Errorf("Telnet 命令执行超时（%s）：%s", timeout, shortCommand(cmd))
+	}
+	out, code, good := parse(seg)
+	if !good {
+		return "", -1, errors.New("Telnet 命令帧解析失败")
+	}
+	out = normalizeTerminalOutput(out)
+	if onLine != nil {
+		if out != "" {
+			for _, line := range strings.Split(out, "\n") {
+				onLine(line)
+			}
+		}
+	}
+	return out, code, nil
+}
+
+func shortCommand(cmd string) string {
+	line := strings.TrimSpace(cmd)
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i]
+	}
+	if len(line) > 80 {
+		line = line[:80] + "…"
+	}
+	return line
+}
+
+func (t *telnetDevice) runCmd(cmd string, timeout time.Duration) (string, int, error) {
+	t.execMu.Lock()
+	defer t.execMu.Unlock()
+	return t.execFramed(cmd, timeout, nil)
+}
+
+func (t *telnetDevice) runStream(cmd string, timeout time.Duration, onLine func(string)) (string, int, error) {
+	t.execMu.Lock()
+	defer t.execMu.Unlock()
+	return t.execFramed(cmd, timeout, onLine)
+}
+
+func (t *telnetDevice) uploadFile(remotePath string, data []byte, timeout time.Duration) error {
+	t.execMu.Lock()
+	defer t.execMu.Unlock()
+
+	tok := randomToken()
+	readyMarker := "__ZWRT_" + tok + "_UPREADY__"
+	rxMarker := "__ZWRT_" + tok + "_UPRX__"
+	endLine := "__ZWRT_" + tok + "_UPEND__"
+	b64Path := remotePath + ".b64"
+	qRemote := shellQuote(remotePath)
+	qB64 := shellQuote(b64Path)
+
+	// 阶段 1：启动逐行接收循环。注意脚本必须在 done 处结束，
+	// 后续 base64 数据不能和循环后的命令一起预发送，否则会被 while read 吃掉。
+	var sb strings.Builder
+	sb.WriteString("stty -echo 2>/dev/null\n")
+	sb.WriteString("rm -f " + qB64 + "\n")
+	sb.WriteString(": > " + qB64 + "\n")
+	sb.WriteString("printf '\\137\\137ZWRT_" + tok + "_UPREADY\\137\\137\\n'\n")
+	sb.WriteString("while IFS= read -r __zwrt_line; do\n")
+	sb.WriteString("  if [ \"$__zwrt_line\" = \"" + endLine + "\" ]; then\n")
+	sb.WriteString("    printf '\\137\\137ZWRT_" + tok + "_UPRX\\137\\137\\n'\n")
+	sb.WriteString("    break\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  printf '%s\\n' \"$__zwrt_line\" >> " + qB64 + "\n")
+	sb.WriteString("done\n")
+
+	start := t.bufLen()
+	if err := t.writeString(sb.String()); err != nil {
+		return err
+	}
+	seg, ok, err := t.waitFor(start, 15*time.Second, func(b []byte) bool {
+		return bytes.Contains(b, []byte(readyMarker))
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("Telnet 上传初始化超时：%s", tailText(seg, 160))
+	}
+
+	// 阶段 2：发送 base64 数据（512 字符一行，避免超过 tty canonical 行缓冲）。
+	encoded := base64.StdEncoding.EncodeToString(data)
+	const lineWidth = 512
+	const linesPerChunk = 6
+	var chunk strings.Builder
+	linesInChunk := 0
+	for i := 0; i < len(encoded); i += lineWidth {
+		end := i + lineWidth
+		if end > len(encoded) {
+			end = len(encoded)
+		}
+		chunk.WriteString(encoded[i:end])
+		chunk.WriteByte('\n')
+		linesInChunk++
+		if linesInChunk >= linesPerChunk {
+			if err := t.writeString(chunk.String()); err != nil {
+				return err
+			}
+			chunk.Reset()
+			linesInChunk = 0
+			time.Sleep(1 * time.Millisecond)
+		}
+	}
+	if chunk.Len() > 0 {
+		if err := t.writeString(chunk.String()); err != nil {
+			return err
+		}
+	}
+
+	// 阶段 3：等待远端逐行落盘完成。
+	rxStart := t.bufLen()
+	if err := t.writeString(endLine + "\n"); err != nil {
+		return err
+	}
+	seg, ok, err = t.waitFor(rxStart, timeout, func(b []byte) bool {
+		return bytes.Contains(b, []byte(rxMarker))
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("Telnet 上传超时（%d 字节）：%s", len(data), tailText(seg, 160))
+	}
+
+	// 阶段 4：base64 解码到目标路径并校验字节数。
+	decodeCmd := "if (base64 -d < " + qB64 + " > " + qRemote + " 2>/dev/null) || (busybox base64 -d < " + qB64 + " > " + qRemote + " 2>/dev/null); then\n" +
+		"  rm -f " + qB64 + "\n" +
+		"  chmod 755 " + qRemote + "\n" +
+		"  __zwrt_sz=$(wc -c < " + qRemote + " 2>/dev/null | tr -d ' ')\n" +
+		"  if [ \"$__zwrt_sz\" = \"" + strconv.Itoa(len(data)) + "\" ]; then\n" +
+		"    echo __ZWRT_UPLOAD_OK__\n" +
+		"  else\n" +
+		"    echo __ZWRT_UPLOAD_SIZE_ERR__ got=$__zwrt_sz want=" + strconv.Itoa(len(data)) + "\n" +
+		"  fi\n" +
+		"else\n" +
+		"  rm -f " + qB64 + "\n" +
+		"  echo __ZWRT_UPLOAD_DECODE_ERR__\n" +
+		"fi\n"
+	decOut, decCode, err := t.execFramed(decodeCmd, timeout, nil)
+	if err != nil {
+		return fmt.Errorf("Telnet 解码安装器失败：%w", err)
+	}
+	if decCode != 0 || !strings.Contains(decOut, "__ZWRT_UPLOAD_OK__") {
+		return fmt.Errorf("Telnet 解码安装器失败（exit=%d）：%s", decCode, strings.TrimSpace(decOut))
+	}
+	return nil
+}
+
+func (t *telnetDevice) downloadFile(remotePath string, timeout time.Duration) ([]byte, error) {
+	out, code, err := t.runCmd("base64 "+shellQuote(remotePath), timeout)
+	if err != nil {
+		return nil, fmt.Errorf("下载备份失败：%w", err)
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("下载备份失败（base64 exit=%d）：%s", code, strings.TrimSpace(out))
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\r', '\n':
+			return -1
+		}
+		return r
+	}, out)
+	data, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("备份 base64 解码失败：%w", err)
+	}
+	return data, nil
+}
+
+func (t *telnetDevice) close() error {
+	var err error
+	t.closeOnce.Do(func() {
+		err = t.conn.Close()
+	})
+	return err
+}

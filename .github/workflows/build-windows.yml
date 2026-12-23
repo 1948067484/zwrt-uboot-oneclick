@@ -1,0 +1,31 @@
+name: Build Windows x64
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run core tests
+        run: go test boards.go device.go sshclient.go telnetclient.go boards_test.go ssh_integration_test.go telnet_integration_test.go
+
+      - name: Build Windows GUI EXE
+        run: go build -trimpath -ldflags "-H=windowsgui -s -w" -o zwrt-uboot-oneclick.exe .
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZWRT-U-Boot-OneClick-Windows-x64
+          path: zwrt-uboot-oneclick.exe

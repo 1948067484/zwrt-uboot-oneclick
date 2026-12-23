@@ -1,0 +1,9 @@
+# Windows 构建产物（发布时挂到 GitHub Releases）
+zwrt-uboot-oneclick.exe
+*.exe
+
+# 运行期生成的文件
+backups/
+*.log
+zwrt-flasher-crash.log
+zwrt-flasher-trace.log

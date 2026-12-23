@@ -1,0 +1,78 @@
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+const (
+	connModeSSH    = "ssh"
+	connModeTelnet = "telnet"
+)
+
+func connModeName(mode string) string {
+	if mode == connModeTelnet {
+		return "Telnet"
+	}
+	return "SSH"
+}
+
+// deviceClient 抽象 SSH 与 Telnet 两种连接方式，业务层只依赖这套接口。
+type deviceClient interface {
+	runCmd(cmd string, timeout time.Duration) (string, int, error)
+	runStream(cmd string, timeout time.Duration, onLine func(string)) (string, int, error)
+	uploadFile(remotePath string, data []byte, timeout time.Duration) error
+	downloadFile(remotePath string, timeout time.Duration) ([]byte, error)
+	close() error
+}
+
+func dialDevice(conf SSHConf, mode string) (deviceClient, error) {
+	if mode == connModeTelnet {
+		return dialTelnet(conf)
+	}
+	c, err := dialSSH(conf)
+	if err != nil {
+		return nil, err
+	}
+	return newSSHDevice(c), nil
+}
+
+func installerCheckCommand(remote string, forceBoard bool) string {
+	cmd := shellQuote(remote) + " --check"
+	if forceBoard {
+		cmd += " --force-board"
+	}
+	return cmd
+}
+
+func installerFlashCommand(remote string, forceBoard bool) string {
+	cmd := shellQuote(remote) + " --flash"
+	if forceBoard {
+		cmd += " --force-board"
+	}
+	return cmd
+}
+
+func validateStockForceMode(det *Detection) error {
+	if det == nil {
+		return fmt.Errorf("缺少检测结果")
+	}
+	if !det.FlashAllowed {
+		if det.BlockReason != "" {
+			return fmt.Errorf("%s", det.BlockReason)
+		}
+		return fmt.Errorf("当前机型不允许刷入")
+	}
+	arch := det.Probe.Arch
+	if arch == "" {
+		return fmt.Errorf("原厂强刷模式需要确认 CPU 架构，但 uname -m 未返回结果")
+	}
+	if det.BootPart == "" || det.BootPartSize <= 0 {
+		return fmt.Errorf("原厂强刷模式必须确认 boot/u-boot 分区与大小，未从 /proc/mtd 找到可靠 boot 分区，拒绝继续")
+	}
+	if det.Board.Mtd1Size > 0 && det.BootPartSize != det.Board.Mtd1Size {
+		return fmt.Errorf("boot 分区大小不匹配：设备 %d KiB，机型 %s 期望 %d KiB",
+			det.BootPartSize/1024, det.Board.Slug, det.Board.Mtd1Size/1024)
+	}
+	return nil
+}

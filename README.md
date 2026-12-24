@@ -11,7 +11,7 @@
 - **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致。
 - 一键流程：上传安装器 → 远端 SHA256 校验 → `--check` 只读体检 → 只读时自动加载 `mtd-rw` → `--flash`（Slot B → Slot A → Env + 全分区回读校验）→ 自动下载原厂引导备份到 EXE 同目录 `backups/`。
 - 支持“仅做只读体检 (--check)”与“卸载/还原原厂引导 (--uninstall)”。
-- 若 boot 分区只读：优先加载设备已有 `mtd-rw.ko`；其次读取 EXE 同目录的 `mtd-rw.ko` 覆盖文件；最后自动使用工具箱内置的 `mtd-rw.ko`（适配 ZWRT `7.3.10` 内核，校验 `uname -r` 与模块 `vermagic` 一致后才上传）。内核不匹配时不会强行加载。
+- 仅在 `--check` 报告 boot 分区 `rw=NO`（例如 ZWRT/OpenWrt 下由 DTS 锁只读）时才加载 `mtd-rw.ko`：优先加载设备已有模块，其次读取 EXE 同目录覆盖文件，最后使用工具箱内置的 `mtd-rw.ko`（适配 ZWRT `7.3.10` 内核，校验 `uname -r` 与模块 `vermagic` 一致后才上传）。**原厂固件 boot/mtd1 本身可写，不需要解锁，也不会尝试加载 `mtd-rw.ko`。**
 - 默认不自动重启设备；不修改原厂 Stage-1/Stage-2。
 - 注意：`g100s_17n3` 默认锁死 mtd1 写入，仅支持 TTL 纯内存测试，界面会拒绝一键刷入。
 

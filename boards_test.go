@@ -372,3 +372,14 @@ func TestLatestInstallerAssetsImported(t *testing.T) {
 		}
 	}
 }
+
+func TestBootReadOnlyDetectionIgnoresAuditModeText(t *testing.T) {
+	stockPass := "Target MTD : /dev/mtd0 (name='boot', size=2048 KiB, rw=YES, bad_blks=0)\n[CHECK PASS] Audit succeeded cleanly (read-only mode, 0 bytes written).\n"
+	if bootIsReadOnly(stockPass) {
+		t.Fatalf("rw=YES + audit 'read-only mode' must not trigger mtd-rw unlock")
+	}
+	zwrtLocked := "Target MTD : /dev/mtd0 (name='boot', size=2048 KiB, rw=NO(read-only), bad_blks=0)\n[CHECK PASS] Audit succeeded cleanly (read-only mode, 0 bytes written).\n[READ-ONLY MTD] /dev/mtd0 ('boot') is locked read-only by the running kernel.\n"
+	if !bootIsReadOnly(zwrtLocked) {
+		t.Fatalf("rw=NO must trigger mtd-rw unlock")
+	}
+}

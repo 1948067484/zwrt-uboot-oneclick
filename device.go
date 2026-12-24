@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -51,6 +52,13 @@ func installerFlashCommand(remote string, forceBoard bool) string {
 		cmd += " --force-board"
 	}
 	return cmd
+}
+
+// bootIsReadOnly 仅依据安装器报告的 MTD 可写状态判断是否需要解锁。
+// --check 的结束语固定包含 "(read-only mode, 0 bytes written)"（表示只读体检），
+// 不能把其中的 "read-only" 当作分区只读；原厂固件通常 rw=YES，不需要加载 mtd-rw。
+func bootIsReadOnly(out string) bool {
+	return strings.Contains(out, "rw=NO") || strings.Contains(out, "[READ-ONLY MTD]")
 }
 
 func validateStockForceMode(det *Detection) error {

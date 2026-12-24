@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.18"
+const appVersion = "v1.0.19"
 
 type App struct {
 	mw *walk.MainWindow
@@ -261,12 +261,18 @@ func main() {
 				TextColor: colRed,
 				MinSize:   Size{Width: 920},
 			},
+			TextLabel{
+				Text:      "特别致谢：禹城西 — 提供原厂上传思路",
+				TextColor: colGray,
+				MinSize:   Size{Width: 920},
+			},
 		},
 	}.Create()
 	if err != nil {
 		panic(err)
 	}
 	a.logf("ZWRT U-Boot 一键刷机工具已启动（%s），内嵌构建 %s，共加载 %d 款机型安装器。", appVersion, buildCommit, len(boards))
+	a.logf("特别致谢：禹城西（提供原厂上传思路）。")
 	a.logf("HF3 非官方修复版。先选择 Telnet 并点击「仅测试上传」。这个测试只用 /tmp，不执行安装器、不写分区、不重启。")
 	a.logf("Telnet 使用 admin 等普通账号登录后会自动执行 su - 提权；若 su 提示密码，将使用填写的登录密码。")
 	func() {

@@ -46,6 +46,10 @@ go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go \
 - 原厂固件强刷模式（`--force-board`）会绕过 DT compatible 校验，必须人工核对机型与 boot 分区大小。
 - Telnet 为明文传输，仅建议在可信局域网内使用；优先使用 SSH。
 
+## 致谢
+
+- 特别致谢 **禹城西** 提供原厂上传思路。
+
 ## 第三方组件与许可
 - 本项目源代码采用 [MIT License](LICENSE)。
 - `assets/installers/` 中的单文件安装器由 [zwrt-uboot](https://github.com/1948067484/zwrt-uboot) 构建（构建标识 `2656d4c0`），其中 U-Boot 相关代码遵循其上游许可证（见 zwrt-uboot 仓库中的 `COPYING`）。

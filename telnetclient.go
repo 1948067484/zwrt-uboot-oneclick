@@ -681,9 +681,26 @@ func (t *telnetDevice) hasBase64() bool {
 	return err == nil && code == 0 && strings.Contains(out, okMarker)
 }
 
+func (t *telnetDevice) hasGzip() bool {
+	tok := randomToken()
+	okMarker := "__ZWRT_" + tok + "_GZOK__"
+	cmd := "if gzip --help >/dev/null 2>&1 || busybox gzip --help >/dev/null 2>&1 || busybox gunzip --help >/dev/null 2>&1; then\n" +
+		"  printf '\\137\\137ZWRT_" + tok + "_GZOK\\137\\137\\n'\n" +
+		"else\n" +
+		"  printf '\\137\\137ZWRT_" + tok + "_GZNO\\137\\137\\n'\n" +
+		"fi"
+	out, code, err := t.runCmd(cmd, 10*time.Second)
+	return err == nil && code == 0 && strings.Contains(out, okMarker)
+}
+
 func (t *telnetDevice) uploadFile(remotePath string, data []byte, timeout time.Duration) error {
 	if !t.hasBase64() {
-		return t.uploadFileGzipScript(remotePath, data, timeout)
+		if t.hasGzip() {
+			return t.uploadFileGzipScript(remotePath, data, timeout)
+		}
+		// 部分原厂固件既没有 base64，也没有 gzip/gunzip：
+		// 直接把字节转成 POSIX printf 八进制命令逐行上传，不再依赖任何解码器。
+		return t.uploadFileOctalScript(remotePath, data, timeout)
 	}
 	t.execMu.Lock()
 	defer t.execMu.Unlock()
@@ -806,6 +823,60 @@ func (t *telnetDevice) uploadFileBase64Locked(remotePath string, data []byte, ti
 	}
 	if decCode != 0 || !strings.Contains(decOut, okMarker) {
 		return fmt.Errorf("Telnet 解码安装器失败（exit=%d）：%s", decCode, strings.TrimSpace(decOut))
+	}
+	return nil
+}
+
+// uploadFileOctalScript 用于既无 base64 又无 gzip/gunzip 的原厂固件：
+// 每行用 POSIX shell 内建 printf '%b' 直接向目标文件追加 256 字节，
+// 以转义的 '@' 作逐行确认，避免回显命令源码误触发确认。
+func (t *telnetDevice) uploadFileOctalScript(remotePath string, data []byte, timeout time.Duration) error {
+	t.execMu.Lock()
+	defer t.execMu.Unlock()
+
+	qRemote := shellQuote(remotePath)
+	if _, _, err := t.execFramed("stty -echo 2>/dev/null; : > "+qRemote, 15*time.Second, nil); err != nil {
+		return fmt.Errorf("Telnet 初始化裸八进制上传失败：%w", err)
+	}
+
+	const chunkBytes = 256
+	for i := 0; i < len(data); i += chunkBytes {
+		end := i + chunkBytes
+		if end > len(data) {
+			end = len(data)
+		}
+		var line strings.Builder
+		line.WriteString("printf '%b' '")
+		for _, b := range data[i:end] {
+			fmt.Fprintf(&line, "\\0%03o", b)
+		}
+		line.WriteString("' >> ")
+		line.WriteString(qRemote)
+		line.WriteString("; printf '\\100'")
+		if err := t.writeUploadLine(line.String()); err != nil {
+			return fmt.Errorf("Telnet 裸八进制上传在第 %d/%d 字节失败：%w", i, len(data), err)
+		}
+	}
+
+	tok := randomToken()
+	okMarker := "__ZWRT_" + tok + "_UPLOAD_OK__"
+	sizeErrMarker := "__ZWRT_" + tok + "_UPLOAD_SIZE_ERR__"
+	verifyCmd := "chmod 755 " + qRemote + "\n" +
+		"__zwrt_sz=$(wc -c < " + qRemote + " 2>/dev/null | tr -d ' ')\n" +
+		"if [ \"$__zwrt_sz\" = \"" + strconv.Itoa(len(data)) + "\" ]; then\n" +
+		"  printf '\\137\\137ZWRT_" + tok + "_UPLOAD_OK\\137\\137\\n'\n" +
+		"else\n" +
+		"  printf '\\137\\137ZWRT_" + tok + "_UPLOAD_SIZE_ERR\\137\\137 got=%s want=" + strconv.Itoa(len(data)) + "\\n' \"$__zwrt_sz\"\n" +
+		"fi\n"
+	out, code, err := t.execFramed(verifyCmd, timeout, nil)
+	if err != nil {
+		return fmt.Errorf("Telnet 原始字节上传校验失败：%w", err)
+	}
+	if strings.Contains(out, sizeErrMarker) {
+		return fmt.Errorf("Telnet 原始字节上传字节数不一致：%s", strings.TrimSpace(out))
+	}
+	if code != 0 || !strings.Contains(out, okMarker) {
+		return fmt.Errorf("Telnet 原始字节上传失败（exit=%d）：%s", code, strings.TrimSpace(out))
 	}
 	return nil
 }

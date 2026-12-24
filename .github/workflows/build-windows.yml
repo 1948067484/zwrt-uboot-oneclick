@@ -19,7 +19,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Run core tests
-        run: go test boards.go device.go mtdrw.go sshclient.go telnetclient.go boards_test.go ssh_integration_test.go telnet_integration_test.go
+        run: go test .
 
       - name: Build Windows GUI EXE
         run: go build -trimpath -ldflags "-H=windowsgui -s -w" -o zwrt-uboot-oneclick.exe .

@@ -1310,7 +1310,7 @@
       ],
       "kconfig_sym": "ZWRT_BOARD_G100S_17N3",
       "dts_file": "zx279133-zte-g100s-17n3.dts",
-      "dts_sha256": "4ba33260a54b06d268e96ea3b22f2d914240e6c5249d41c6e515c3af2cb91c5c",
+      "dts_sha256": "370db6ca2d64dadc8b76e9f569897428218842c20efc0c52ed831ff81befa09a",
       "uboot_dts_stem": "zx279133-zte-g100s-17n3-uboot",
       "model": "ZTE ZXEN G100S/G100P-17N3 (512M)",
       "compatibles": [
@@ -7007,6 +7007,203 @@
           "is_ubi": false
         }
       ]
+    },
+    {
+      "slug": "g100p_17n3_256m",
+      "vendor": "zte",
+      "raw_model": "g100p-17n3-256m",
+      "openwrt_device": "zte_g100p-17n3-256m",
+      "is_probe_edition": 0,
+      "is_generic_probe": 0,
+      "target_name": "zte_g100p_17n3_256m",
+      "probe_target_name": "zte_g100p_17n3_256m_probe",
+      "prod_defconfig": "zte_g100p_17n3_256m_defconfig",
+      "probe_defconfig": "zte_g100p_17n3_256m_probe_defconfig",
+      "prod_uimg_stem": "g100p_17n3_256m-zx279133",
+      "probe_uimg_stem": "g100p_17n3_256m-zx279133-probe-ro",
+      "probe_banner_name": "g100p_17n3_256m ZX279133 [PROBE-RO]",
+      "probe_prompt": "G100P_17N3_256M-PROBE> ",
+      "covers_variants": [
+        "ZTE ZXEN G100P-17N3 (256 MiB NAND)"
+      ],
+      "kconfig_sym": "ZWRT_BOARD_G100P_17N3_256M",
+      "dts_file": "zx279133-zte-g100p-17n3-256m.dts",
+      "dts_sha256": "cabcff3e2e1fcd967f99ac45895fb5f67247819e82b6c05610c0d8acb833bf92",
+      "uboot_dts_stem": "zx279133-zte-g100p-17n3-256m-uboot",
+      "model": "ZTE ZXEN G100P-17N3 (256 MiB NAND)",
+      "compatibles": [
+        "zte,g100p-17n3-256m",
+        "zte,zx279133"
+      ],
+      "soc": "ZX279133",
+      "soc_tag": "zx279133",
+      "is_zx279132": 0,
+      "mtd1_size": 3145728,
+      "stock_env_size": 131072,
+      "nand_page_size": 2048,
+      "ext_phy_mdio_bus": 0,
+      "ext_phy_addr": 1,
+      "has_ext_lan1": 1,
+      "has_ge_port0": 1,
+      "ge0_silk_lan": 5,
+      "bdinfo_vid": -1,
+      "banner_name": "g100p_17n3_256m ZX279133",
+      "prompt": "G100P_17N3_256M-UBoot> ",
+      "secmon_start": 2683764736,
+      "sfc_cs_off": 44,
+      "sfc_cs_mask": 536870912,
+      "has_zx279201": 1,
+      "ssp0_cfg_default": 120,
+      "ssp0_has_p1_1": 0,
+      "primary_xmac": 0,
+      "primary_hw_port": 5,
+      "serdes_lane": 0,
+      "woe_ext_32b": 0,
+      "ge_silk_lan": [
+        2,
+        3,
+        4
+      ],
+      "phy_rst_gpio": 16,
+      "phy_rst_active_low": 1,
+      "phy_rst_release_only": 0,
+      "pad_cfg": [
+        [
+          88,
+          579084450
+        ],
+        [
+          100,
+          42608738
+        ],
+        [
+          104,
+          579477666
+        ],
+        [
+          108,
+          579479696
+        ]
+      ],
+      "led_is_sr": 0,
+      "sr_data_gpio": 23,
+      "sr_clk_gpio": 26,
+      "sr_latch_gpio": 27,
+      "sr_num_leds": 16,
+      "sr_has_map": 0,
+      "sr_role_bits": [
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "sr_named_leds": [],
+      "gpio_leds": [],
+      "keys": [
+        {
+          "name": "reset",
+          "gpio": 66,
+          "active_low": 1,
+          "source": "zwrt-dts"
+        },
+        {
+          "name": "wlan",
+          "gpio": 67,
+          "active_low": 1,
+          "source": "zwrt-dts"
+        }
+      ],
+      "reset_key_gpio": 66,
+      "reset_key_active_low": 1,
+      "fence_start": 24117248,
+      "fence_end": 264241152,
+      "ro_hole_start": 0,
+      "ro_hole_end": 0,
+      "ro_hole_count": 0,
+      "has_dts_tail_bbt": 1,
+      "def_kern_off": 24117248,
+      "def_kern_size": 16777216,
+      "def_ubi_off": 40894464,
+      "def_ubi_size": 223346688,
+      "bootmeta_off": 39845888,
+      "has_dedicated_bootmeta": 0,
+      "layout_name": "zwrt-g100p_17n3_256m-dts",
+      "user_parts": [
+        {
+          "name": "kernel",
+          "offset": 24117248,
+          "size": 16777216,
+          "dts_read_only": false,
+          "is_ubi": false
+        },
+        {
+          "name": "ubi",
+          "offset": 40894464,
+          "size": 223346688,
+          "dts_read_only": false,
+          "is_ubi": true
+        }
+      ],
+      "ro_parts": [
+        {
+          "name": "u-boot",
+          "offset": 0,
+          "size": 2621440,
+          "dts_read_only": true,
+          "is_ubi": false
+        },
+        {
+          "name": "u-boot-env",
+          "offset": 2621440,
+          "size": 524288,
+          "dts_read_only": false,
+          "is_ubi": false
+        },
+        {
+          "name": "others",
+          "offset": 3145728,
+          "size": 2097152,
+          "dts_read_only": true,
+          "is_ubi": false
+        },
+        {
+          "name": "parameter tags",
+          "offset": 5242880,
+          "size": 2097152,
+          "dts_read_only": true,
+          "is_ubi": false
+        },
+        {
+          "name": "wlan",
+          "offset": 7340032,
+          "size": 2097152,
+          "dts_read_only": true,
+          "is_ubi": false
+        },
+        {
+          "name": "usercfg",
+          "offset": 9437184,
+          "size": 8388608,
+          "dts_read_only": true,
+          "is_ubi": false
+        },
+        {
+          "name": "dbus",
+          "offset": 17825792,
+          "size": 6291456,
+          "dts_read_only": true,
+          "is_ubi": false
+        }
+      ]
     }
   ],
   "per_board_probe_targets": [
@@ -7328,6 +7525,17 @@
       "is_zx279132": 1,
       "is_generic_probe": 0,
       "model": "ZTE ZXHN HX5-FM1Pro [Per-Board PROBE-RO]"
+    },
+    {
+      "slug": "g100p_17n3_256m_probe",
+      "board_slug": "g100p_17n3_256m",
+      "target_name": "zte_g100p_17n3_256m_probe",
+      "defconfig": "zte_g100p_17n3_256m_probe_defconfig",
+      "uimg_stem": "g100p_17n3_256m-zx279133-probe-ro",
+      "soc": "ZX279133",
+      "is_zx279132": 0,
+      "is_generic_probe": 0,
+      "model": "ZTE ZXEN G100P-17N3 (256 MiB NAND) [Per-Board PROBE-RO]"
     }
   ],
   "generic_probe_targets": [
@@ -7883,6 +8091,17 @@
       "is_zx279132": 1,
       "is_generic_probe": 0,
       "model": "ZTE ZXHN HX5-FM1Pro [Per-Board PROBE-RO]"
+    },
+    {
+      "slug": "g100p_17n3_256m_probe",
+      "board_slug": "g100p_17n3_256m",
+      "target_name": "zte_g100p_17n3_256m_probe",
+      "defconfig": "zte_g100p_17n3_256m_probe_defconfig",
+      "uimg_stem": "g100p_17n3_256m-zx279133-probe-ro",
+      "soc": "ZX279133",
+      "is_zx279132": 0,
+      "is_generic_probe": 0,
+      "model": "ZTE ZXEN G100P-17N3 (256 MiB NAND) [Per-Board PROBE-RO]"
     },
     {
       "slug": "zx279133_probe",

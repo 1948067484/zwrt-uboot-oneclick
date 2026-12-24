@@ -81,7 +81,7 @@ func validateStockForceMode(det *Detection) error {
 	if det.BootPart == "" || det.BootPartSize <= 0 {
 		return fmt.Errorf("原厂强刷模式必须确认 boot/u-boot 分区与大小，未从 /proc/mtd 找到可靠 boot 分区，拒绝继续")
 	}
-	if det.Board.Mtd1Size > 0 && det.BootPartSize != det.Board.Mtd1Size {
+	if det.Board.Mtd1Size > 0 && det.BootPartSize != det.Board.Mtd1Size && !det.BootPartSplit {
 		return fmt.Errorf("boot 分区大小不匹配：设备 %d KiB，机型 %s 期望 %d KiB",
 			det.BootPartSize/1024, det.Board.Slug, det.Board.Mtd1Size/1024)
 	}

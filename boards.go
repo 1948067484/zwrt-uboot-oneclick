@@ -92,6 +92,7 @@ type DeviceProbe struct {
 	UbusModel      string
 	UbusCompatible []string
 	OpenWrtRelease string
+	OSRelease      string
 	ProcMTD        string
 	Arch           string
 }
@@ -302,19 +303,29 @@ func detectionForBoard(b Board, p DeviceProbe, reason string) *Detection {
 }
 
 // IsStockFirmware 判断设备当前是否运行原厂固件（而不是 ZWRT/OpenWrt）。
+// ZWRT 的 /etc/openwrt_release 内容为 DISTRIB_ID='ZWRT'，不含 "openwrt" 字样；
+// /etc/os-release 则为 ID="zwrt"、PRETTY_NAME="ZWRT ..."。两者任一存在都应视为 ZWRT 固件。
 func IsStockFirmware(p DeviceProbe) bool {
-	s := strings.ToLower(p.OpenWrtRelease)
-	if strings.TrimSpace(s) == "" {
+	s := strings.ToLower(strings.TrimSpace(p.OpenWrtRelease + "\n" + p.OSRelease))
+	if s == "" {
 		return true
 	}
-	return !strings.Contains(s, "openwrt") && !strings.Contains(s, "immortalwrt")
+	for _, marker := range []string{"openwrt", "immortalwrt", "zwrt", "distrib_id='zwrt'", "id=\"zwrt\"", "name=\"zwrt\""} {
+		if strings.Contains(s, marker) {
+			return false
+		}
+	}
+	return true
 }
 
 func SystemTypeLabel(p DeviceProbe) string {
 	if IsStockFirmware(p) {
-		return "原厂固件（无 OpenWrt release）"
+		return "原厂固件（未检测到 ZWRT / OpenWrt release）"
 	}
-	return "ZWRT / ImmortalWrt"
+	if strings.Contains(strings.ToLower(p.OpenWrtRelease+"\n"+p.OSRelease), "zwrt") {
+		return "ZWRT 固件"
+	}
+	return "ImmortalWrt / OpenWrt 固件"
 }
 
 type MtdPart struct {

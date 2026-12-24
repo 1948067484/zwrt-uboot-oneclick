@@ -201,3 +201,96 @@ func TestFetchProbeStripsNUL(t *testing.T) {
 		t.Fatalf("unexpected probe: %+v", p)
 	}
 }
+
+type flakyArchClient struct {
+	unameMCalls int
+	failCount   int
+	unameAOut   string
+}
+
+func (c *flakyArchClient) runCmd(cmd string, timeout time.Duration) (string, int, error) {
+	if cmd == "uname -m 2>/dev/null" {
+		c.unameMCalls++
+		if c.unameMCalls <= c.failCount {
+			return "", 1, nil
+		}
+		return "aarch64\n", 0, nil
+	}
+	if strings.Contains(cmd, "uname -a") {
+		return c.unameAOut, 0, nil
+	}
+	if strings.Contains(cmd, "uname -m") {
+		return "", 1, nil
+	}
+	return fakeNULProbeClient{}.runCmd(cmd, timeout)
+}
+func (c *flakyArchClient) runStream(cmd string, timeout time.Duration, onLine func(string)) (string, int, error) {
+	return "", 0, nil
+}
+func (c *flakyArchClient) uploadFile(remotePath string, data []byte, timeout time.Duration) error {
+	return nil
+}
+func (c *flakyArchClient) downloadFile(remotePath string, timeout time.Duration) ([]byte, error) {
+	return nil, nil
+}
+func (c *flakyArchClient) close() error { return nil }
+
+func TestFetchProbeRetriesTransientEmptyUname(t *testing.T) {
+	c := &flakyArchClient{failCount: 2}
+	p, err := fetchProbe(c, func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Arch != "aarch64" {
+		t.Fatalf("expected retry to recover aarch64, got %q", p.Arch)
+	}
+	if c.unameMCalls != 3 {
+		t.Fatalf("expected 3 uname -m attempts, got %d", c.unameMCalls)
+	}
+}
+
+func TestFetchProbeFallsBackToUnameAll(t *testing.T) {
+	c := &flakyArchClient{failCount: 100, unameAOut: "Linux ZTE 4.19.90 #1 SMP PREEMPT aarch64 GNU/Linux\n"}
+	p, err := fetchProbe(c, func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Arch != "aarch64" {
+		t.Fatalf("expected uname -a fallback aarch64, got %q", p.Arch)
+	}
+}
+
+func TestNormalizeArchOutput(t *testing.T) {
+	cases := map[string]string{
+		"aarch64\n":                        "aarch64",
+		"arm64\x00":                        "arm64",
+		"Linux ZTE 5.10 aarch64 GNU/Linux": "aarch64",
+		"x86_64\n":                         "x86_64",
+		"garbage with spaces without arch": "",
+	}
+	for in, want := range cases {
+		if got := normalizeArchOutput(in); got != want {
+			t.Fatalf("normalizeArchOutput(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestIsStockFirmwareRecognizesZWRTRelease(t *testing.T) {
+	p := DeviceProbe{OpenWrtRelease: "DISTRIB_ID='ZWRT'\nDISTRIB_RELEASE='25.12-SNAPSHOT'\nDISTRIB_DESCRIPTION='ZWRT 25.12-SNAPSHOT r0-e7de2b0'\n"}
+	if IsStockFirmware(p) {
+		t.Fatalf("ZWRT openwrt_release was misclassified as stock: %q", p.OpenWrtRelease)
+	}
+	if SystemTypeLabel(p) != "ZWRT 固件" {
+		t.Fatalf("unexpected ZWRT label: %q", SystemTypeLabel(p))
+	}
+}
+
+func TestIsStockFirmwareRecognizesOSReleaseFallback(t *testing.T) {
+	p := DeviceProbe{OSRelease: "NAME=\"ZWRT\"\nID=\"zwrt\"\nPRETTY_NAME=\"ZWRT 25.12-SNAPSHOT\"\n"}
+	if IsStockFirmware(p) {
+		t.Fatalf("ZWRT os-release fallback was misclassified as stock")
+	}
+	if !IsStockFirmware(DeviceProbe{}) {
+		t.Fatalf("empty release should be treated as stock")
+	}
+}

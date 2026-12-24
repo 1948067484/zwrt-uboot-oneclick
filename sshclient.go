@@ -272,9 +272,10 @@ func fetchProbe(c deviceClient, logf func(string, ...interface{})) (*DeviceProbe
 	p.DTModel = cleanDeviceText(cmdAndLog("device-tree model", "cat /proc/device-tree/model 2>/dev/null || cat /sys/firmware/devicetree/base/model 2>/dev/null", 15*time.Second))
 	p.SysModel = cleanDeviceText(cmdAndLog("/tmp/sysinfo/model", "cat /tmp/sysinfo/model 2>/dev/null", 15*time.Second))
 	p.SysBoardName = cleanDeviceText(cmdAndLog("/tmp/sysinfo/board_name", "cat /tmp/sysinfo/board_name 2>/dev/null", 15*time.Second))
-	p.OpenWrtRelease = cleanDeviceText(cmdAndLog("/etc/openwrt_release", "cat /etc/openwrt_release 2>/dev/null", 15*time.Second))
+	p.OpenWrtRelease = cleanDeviceText(cmdWithRetry(c, logf, "读取 /etc/openwrt_release", "cat /etc/openwrt_release 2>/dev/null", 15*time.Second, 3))
+	p.OSRelease = cleanDeviceText(cmdWithRetry(c, logf, "读取 /etc/os-release", "cat /etc/os-release 2>/dev/null || cat /usr/lib/os-release 2>/dev/null", 15*time.Second, 3))
 	p.ProcMTD = stripNUL(cmdAndLog("/proc/mtd", "cat /proc/mtd 2>/dev/null", 15*time.Second))
-	p.Arch = cleanDeviceText(cmdAndLog("uname -m", "uname -m 2>/dev/null", 15*time.Second))
+	p.Arch = fetchArchitecture(c, logf)
 
 	ubus := cmdAndLog("ubus system board", "ubus call system board 2>/dev/null", 15*time.Second)
 	if strings.TrimSpace(ubus) != "" {
@@ -296,6 +297,74 @@ func fetchProbe(c deviceClient, logf func(string, ...interface{})) (*DeviceProbe
 		}
 	}
 	return p, nil
+}
+
+// cmdWithRetry 对偶尔被 SSH 服务返回空输出的读取命令做有限重试。
+func cmdWithRetry(c deviceClient, logf func(string, ...interface{}), label, cmd string, timeout time.Duration, attempts int) string {
+	for i := 0; i < attempts; i++ {
+		out, _, err := c.runCmd(cmd, timeout)
+		if err != nil {
+			logf("读取 %s 失败：%v", label, err)
+		} else if cleanDeviceText(out) != "" {
+			return out
+		}
+		if i+1 < attempts {
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
+	return ""
+}
+
+// fetchArchitecture 读取 CPU 架构。部分 ZTE 原厂固件的 SSH 服务偶发返回空的
+// uname -m 输出（同一设备重试即恢复），这里做多次重试，并用 /bin/uname、BusyBox
+// uname 以及完整 uname -a 作为兜底，避免把偶发空输出误判成不支持的原厂固件。
+func fetchArchitecture(c deviceClient, logf func(string, ...interface{})) string {
+	commands := []string{
+		"uname -m 2>/dev/null",
+		"/bin/uname -m 2>/dev/null",
+		"busybox uname -m 2>/dev/null",
+		"uname -a 2>/dev/null",
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		for _, cmd := range commands {
+			out, _, err := c.runCmd(cmd, 10*time.Second)
+			if err != nil {
+				logf("读取 uname -m 失败，重试中：%v", err)
+				continue
+			}
+			if arch := normalizeArchOutput(out); arch != "" {
+				return arch
+			}
+		}
+		if attempt < 2 {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	return ""
+}
+
+func normalizeArchOutput(out string) string {
+	s := cleanDeviceText(out)
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if last == "" {
+		return ""
+	}
+	low := strings.ToLower(last)
+	for _, arch := range []string{"aarch64", "arm64", "x86_64", "i686", "i386", "riscv64", "armv7l", "armv6l", "arm", "mips64el", "mips64", "mipsel", "mips"} {
+		if strings.Contains(low, arch) {
+			return arch
+		}
+	}
+	// uname -m 的正常输出本身就是一个短架构名（例如 arm64）；完整 uname -a 无法识别
+	// 架构关键字时不返回整行，防止把无关文本当成可用的架构结果。
+	if !strings.ContainsAny(last, " \t:") {
+		return last
+	}
+	return ""
 }
 
 func detectDevice(c deviceClient, logf func(string, ...interface{})) (*Detection, error) {

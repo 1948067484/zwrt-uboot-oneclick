@@ -451,23 +451,21 @@ printf 'I_WANT_A_BRICK='; cat $PARAM 2>/dev/null || echo MISSING`
 	return strings.Contains(out, "I_WANT_A_BRICK=Y") || strings.Contains(out, "I_WANT_A_BRICK=1"), out
 }
 
-// ensureMtdRWWithLocalUpload 优先加载设备自带模块；若失败，自动尝试上传 EXE 同目录的 mtd-rw.ko。
+// ensureMtdRWWithLocalUpload 优先加载设备自带模块；若失败，自动上传 EXE 同目录的
+// mtd-rw.ko（如存在）或工具箱内置的 7.3.10 模块。
 func ensureMtdRWWithLocalUpload(c deviceClient, logf func(string, ...interface{})) (bool, string) {
 	ok, out := ensureMtdRW(c, logf)
 	if ok {
 		return ok, out
 	}
-	dir, err := exeDir()
-	if err != nil {
+	data, source := chooseMtdRW(c, logf)
+	if len(data) == 0 {
 		return ok, out
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "mtd-rw.ko"))
-	if err != nil {
-		return ok, out
-	}
-	logf("设备上未找到可用 mtd-rw.ko，尝试上传 EXE 同目录 mtd-rw.ko 到 /tmp/mtd-rw.ko（%d 字节）…", len(data))
+	sum := sha256.Sum256(data)
+	logf("设备上未找到可用 mtd-rw.ko，上传%s mtd-rw.ko 到 /tmp/mtd-rw.ko（%d 字节，SHA256=%s）…", source, len(data), hex.EncodeToString(sum[:]))
 	if err := c.uploadFile("/tmp/mtd-rw.ko", data, 45*time.Second); err != nil {
-		logf("上传本机 mtd-rw.ko 失败：%v", err)
+		logf("上传 mtd-rw.ko 失败：%v", err)
 		return ok, out
 	}
 	return ensureMtdRW(c, logf)

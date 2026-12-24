@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"debug/elf"
+	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -292,5 +297,78 @@ func TestIsStockFirmwareRecognizesOSReleaseFallback(t *testing.T) {
 	}
 	if !IsStockFirmware(DeviceProbe{}) {
 		t.Fatalf("empty release should be treated as stock")
+	}
+}
+
+func TestEmbeddedMtdRWModule(t *testing.T) {
+	if len(embeddedMtdRW) < 2000 {
+		t.Fatalf("embedded mtd-rw.ko too small: %d", len(embeddedMtdRW))
+	}
+	if got := embeddedMtdRWKernel(); got != "7.3.10" {
+		t.Fatalf("embedded mtd-rw.ko vermagic kernel = %q, want 7.3.10", got)
+	}
+	sum := sha256.Sum256(embeddedMtdRW)
+	want := "e93efa27afb677c564bdf9a53cbdc1aedfbb3e942ed100a141aab62f25faa4c4"
+	if got := hex.EncodeToString(sum[:]); got != want {
+		t.Fatalf("embedded mtd-rw.ko sha256 = %s, want %s", got, want)
+	}
+	ef, err := elf.NewFile(bytes.NewReader(embeddedMtdRW))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := ef.Section(".gnu.linkonce.this_module")
+	if sec == nil || sec.Size != 0x2c0 {
+		t.Fatalf("embedded mtd-rw.ko struct module section = %v, want size 0x2c0 (matches SG350H 7.3.10 kernel modules)", sec)
+	}
+}
+
+type kernelProbeClient struct {
+	kernel string
+}
+
+func (c kernelProbeClient) runCmd(cmd string, timeout time.Duration) (string, int, error) {
+	if strings.Contains(cmd, "uname -r") {
+		return c.kernel + "\n", 0, nil
+	}
+	return fakeNULProbeClient{}.runCmd(cmd, timeout)
+}
+func (c kernelProbeClient) runStream(cmd string, timeout time.Duration, onLine func(string)) (string, int, error) {
+	return "", 0, nil
+}
+func (c kernelProbeClient) uploadFile(remotePath string, data []byte, timeout time.Duration) error {
+	return nil
+}
+func (c kernelProbeClient) downloadFile(remotePath string, timeout time.Duration) ([]byte, error) {
+	return nil, nil
+}
+func (c kernelProbeClient) close() error { return nil }
+
+func TestChooseMtdRWMatchesKernel(t *testing.T) {
+	data, source := chooseMtdRW(kernelProbeClient{kernel: "7.3.10"}, func(string, ...interface{}) {})
+	if len(data) == 0 || source != "内置" {
+		t.Fatalf("expected embedded module for 7.3.10, got len=%d source=%q", len(data), source)
+	}
+	var logs []string
+	data, source = chooseMtdRW(kernelProbeClient{kernel: "5.4.0"}, func(f string, a ...interface{}) {
+		logs = append(logs, fmt.Sprintf(f, a...))
+	})
+	if len(data) != 0 || source != "" {
+		t.Fatalf("expected embedded module skipped for 5.4.0, got len=%d source=%q", len(data), source)
+	}
+	if len(logs) == 0 || !strings.Contains(logs[0], "5.4.0") {
+		t.Fatalf("expected mismatch log, got %v", logs)
+	}
+}
+
+func TestLatestInstallerAssetsImported(t *testing.T) {
+	want := map[string]string{
+		"sg350h": "c35907865795ccf84023c6029d65d9c1e185fd57fa825afad6e9211327a0ed0e",
+		"sg651h": "9f089ad4bba61855f7772e56ebb3d3c4751ea33e81de6642b785b13cb39ee61c",
+	}
+	for slug, hash := range want {
+		got, _, err := installerSHA256(slug)
+		if err != nil || got != hash {
+			t.Fatalf("installer %s hash = %q err=%v, want %q", slug, got, err, hash)
+		}
 	}
 }

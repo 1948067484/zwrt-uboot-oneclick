@@ -561,7 +561,7 @@ func (a *App) confirmFlash(det *Detection, forceBoard bool) bool {
 	if forceBoard {
 		extra = "\n⚠ 检测到原厂固件：将启用原厂强刷模式（--force-board），已核验 ARM64 架构、机型与 boot 分区大小。\n"
 	}
-	msg := fmt.Sprintf("检测到设备：%s\n机型标识：%s / %s\n匹配依据：%s%s\n即将使用内嵌安装器 zwrt-uboot-install-%s 执行：\n1. 上传并校验安装器 SHA256\n2. 只读体检 --check\n3. 必要时自动加载 mtd-rw\n4. 刷写 Slot B → Slot A → Env，并逐字节回读校验\n5. 自动把原厂引导备份下载到电脑（如已勾选）\n\n刷机存在风险，且刷写完成后默认不会自动重启。\n确认继续一键刷入吗？",
+	msg := fmt.Sprintf("检测到设备：%s\n机型标识：%s / %s\n匹配依据：%s%s\n即将使用内嵌安装器 zwrt-uboot-install-%s 执行：\n1. 上传并校验安装器 SHA256\n2. 只读体检 --check\n3. 必要时自动加载 mtd-rw（工具箱内置 7.3.10 模块）\n4. 刷写 Slot B → Slot A → Env，并逐字节回读校验\n5. 自动把原厂引导备份下载到电脑（如已勾选）\n\n刷机存在风险，且刷写完成后默认不会自动重启。\n确认继续一键刷入吗？",
 		det.Board.Model, det.Board.Slug, det.Board.Soc, det.MatchReason, extra, det.Board.Slug)
 	var ret int
 	a.runOnUI(func() {
@@ -592,7 +592,7 @@ func (a *App) uploadAndCheck(c deviceClient, det *Detection, forceBoard bool, lo
 		logf("检测到 boot 分区只读，尝试自动加载 mtd-rw 解锁…")
 		ok, _ := ensureMtdRWWithLocalUpload(c, logf)
 		if !ok {
-			return out, fmt.Errorf("boot 分区只读，设备上未找到可用 mtd-rw.ko，EXE 同目录也未提供 mtd-rw.ko（请将与当前内核完全匹配的 mtd-rw.ko 放到 EXE 同目录或设备 /tmp/mtd-rw.ko 后重试）")
+			return out, fmt.Errorf("boot 分区只读，设备上未找到可用 mtd-rw.ko，工具箱内置模块也不匹配当前内核（内置模块适用于 %s；请把与当前内核完全匹配的 mtd-rw.ko 放到 EXE 同目录或设备 /tmp/mtd-rw.ko 后重试）", embeddedMtdRWKernel())
 		}
 		logf("mtd-rw 已加载，重新执行只读体检…")
 		out, code, err = c.runStream(checkCmd, 120*time.Second, func(line string) {

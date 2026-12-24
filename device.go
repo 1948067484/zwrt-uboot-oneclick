@@ -46,10 +46,13 @@ func installerCheckCommand(remote string, forceBoard bool) string {
 	return cmd
 }
 
-func installerFlashCommand(remote string, forceBoard bool) string {
+func installerFlashCommand(remote string, forceBoard, forceBootzpon bool) string {
 	cmd := shellQuote(remote) + " --flash"
 	if forceBoard {
 		cmd += " --force-board"
+	}
+	if forceBootzpon {
+		cmd += " --force-bootzpon"
 	}
 	return cmd
 }

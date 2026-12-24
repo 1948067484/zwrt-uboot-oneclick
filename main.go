@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.17"
+const appVersion = "v1.0.18"
 
 type App struct {
 	mw *walk.MainWindow
@@ -681,15 +681,33 @@ func (a *App) uploadAndCheck(c deviceClient, det *Detection, forceBoard bool, lo
 func (a *App) performFlash(c deviceClient, det *Detection, forceBoard, wantBackup, wantReboot bool) {
 	a.setStatus("正在上传安装器并执行只读体检…", colBlue)
 	a.setProgress(20)
-	if _, err := a.uploadAndCheck(c, det, forceBoard, a.logf); err != nil {
+	checkOut, err := a.uploadAndCheck(c, det, forceBoard, a.logf)
+	if err != nil {
 		a.failTask("只读体检失败，已停止刷写", err)
 		return
+	}
+	forceBootzpon := strings.Contains(checkOut, "bootzpon=1")
+	if forceBootzpon {
+		traceStage("stock: bootzpon gate detected, requesting --force-bootzpon confirmation")
+		msg := fmt.Sprintf("检测到原厂 Stage-2 包含 bootzpon（安装器默认 FAIL-CLOSED 拒绝刷写）。\n\n设备：%s（%s）\n安装器将附加 --force-bootzpon 继续刷写。\n\n这表示原厂 bootcmd 可能在进入新 U-Boot 前被 bootzpon 拦截；仅当你已确认当前设备型号、分区布局与备份无误后再继续。\n\n确认继续刷写吗？", det.Board.Model, det.Board.Slug)
+		var ret int
+		a.runOnUI(func() {
+			ret = walk.MsgBox(a.mw, "确认 --force-bootzpon", stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
+		})
+		traceStage(fmt.Sprintf("stock: bootzpon confirm result=%d", ret))
+		if ret != walk.DlgCmdYes {
+			a.logf("用户取消：原厂 Stage-2 含 bootzpon，未执行写入。")
+			a.setStatus("已取消刷写（bootzpon 门禁）", colOrange)
+			a.setDetail("未对设备做任何修改。", colGray)
+			return
+		}
+		a.logf("已确认：继续刷写并附加 --force-bootzpon。")
 	}
 	a.setProgress(60)
 	a.setStatus("只读体检通过，正在刷入 ZWRT U-Boot…", colBlue)
 	a.setDetail("正在写入 Slot B → Slot A → Env 并回读校验，请勿断电…", colOrange)
 	remote := remoteInstallerPath(det.Board.Slug)
-	flashCmd := installerFlashCommand(remote, forceBoard)
+	flashCmd := installerFlashCommand(remote, forceBoard, forceBootzpon)
 	logf := func(line string) { a.logf("  %s", line) }
 	flashOut, code, err := c.runStream(flashCmd, 300*time.Second, logf)
 	if err != nil {

@@ -111,11 +111,14 @@ func TestStockForceModeCommands(t *testing.T) {
 	if got := installerCheckCommand(remote, true); !strings.Contains(got, "--check") || !strings.Contains(got, "--force-board") {
 		t.Fatalf("check command missing force-board: %s", got)
 	}
-	if got := installerFlashCommand(remote, true); !strings.Contains(got, "--flash") || !strings.Contains(got, "--force-board") {
+	if got := installerFlashCommand(remote, true, false); !strings.Contains(got, "--flash") || !strings.Contains(got, "--force-board") {
 		t.Fatalf("flash command missing force-board: %s", got)
 	}
-	if got := installerFlashCommand(remote, false); strings.Contains(got, "--force-board") {
+	if got := installerFlashCommand(remote, false, false); strings.Contains(got, "--force-board") {
 		t.Fatalf("normal flash must not force-board: %s", got)
+	}
+	if got := installerFlashCommand(remote, true, true); !strings.Contains(got, "--force-bootzpon") {
+		t.Fatalf("flash command missing force-bootzpon: %s", got)
 	}
 	p := DeviceProbe{
 		Compat:  []string{"zte,133"},

@@ -11,7 +11,7 @@
 - Telnet 上传安装器采用 HF3 方案：每行不超过 200 字符、每 4 行用会话随机标记与批次号确认；先以 256 字节全字节值样本自检，再依次尝试 base64、xxd、awk 十六进制和 printf 八进制，最终以远端 SHA256 校验通过后才提交正式文件，并支持「仅测试上传」只读排查。
 - 原厂 G7615 V1 的通用 DT model `ZTE 132S` 会在同时匹配到 `mtd1 (u-boot)=3072 KiB` 和完整 G7615 V1 原厂分区布局时自动识别为 `g7615`；不满足完整布局时仍要求手动选择。
 - 即使原厂设备缺少 `base64`、`xxd`、`awk`，也可回退到 POSIX `printf` 八进制写法完成传输；临时文件位于 `/tmp/.zwrt-*`，校验失败自动清理。
-- **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致。
+- **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；若只读体检报告原厂 Stage-2 含 `bootzpon=1`，刷写前会二次确认并自动附加 `--force-bootzpon` 以通过安装器 FAIL-CLOSED 门禁；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致。
 - 一键流程：上传安装器 → 远端 SHA256 校验 → `--check` 只读体检 → 只读时自动加载 `mtd-rw` → `--flash`（Slot B → Slot A → Env + 全分区回读校验）→ 自动下载原厂引导备份到 EXE 同目录 `backups/`。
 - 支持“仅做只读体检 (--check)”与“卸载/还原原厂引导 (--uninstall)”。
 - 仅在 `--check` 报告 boot 分区 `rw=NO`（例如 ZWRT/OpenWrt 下由 DTS 锁只读）时才加载 `mtd-rw.ko`：优先加载设备已有模块，其次读取 EXE 同目录覆盖文件，最后使用工具箱内置的 `mtd-rw.ko`（适配 ZWRT `7.3.10` 内核，校验 `uname -r` 与模块 `vermagic` 一致后才上传）。**原厂固件 boot/mtd1 本身可写，不需要解锁，也不会尝试加载 `mtd-rw.ko`。**

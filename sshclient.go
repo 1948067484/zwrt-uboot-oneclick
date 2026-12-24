@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -336,9 +337,110 @@ func fetchArchitecture(c deviceClient, logf func(string, ...interface{})) string
 				return arch
 			}
 		}
+		// 部分 ZTE 原厂固件的 uname applet 会返回空输出（uname -m / uname -a 均无效），
+		// 改读 /proc/cpuinfo；ARM64 常见 "CPU architecture: 8" 或 "AArch64"。
+		if out, _, err := c.runCmd("cat /proc/cpuinfo 2>/dev/null", 10*time.Second); err == nil {
+			if arch := normalizeCpuInfoArch(out); arch != "" {
+				logf("uname 无输出，已从 /proc/cpuinfo 识别 CPU 架构：%s", arch)
+				return arch
+			}
+		}
+		// 最后兜底：直接读取 ELF 头的 e_machine 字段，不依赖任何 uname / procfs。
+		for _, cmd := range []string{
+			"od -An -tx1 -N 20 /bin/busybox 2>/dev/null",
+			"busybox od -An -tx1 -N 20 /bin/busybox 2>/dev/null",
+			"od -An -tx1 -N 20 /bin/sh 2>/dev/null",
+		} {
+			if out, _, err := c.runCmd(cmd, 10*time.Second); err == nil {
+				if arch := archFromELFHeaderHex(out); arch != "" {
+					logf("uname 无输出，已从 ELF 头识别 CPU 架构：%s", arch)
+					return arch
+				}
+			}
+		}
 		if attempt < 2 {
 			time.Sleep(200 * time.Millisecond)
 		}
+	}
+	return ""
+}
+
+var cpuArchLineRe = regexp.MustCompile(`(?mi)^\s*cpu architecture\s*:\s*([0-9]+)\s*$`)
+
+func normalizeCpuInfoArch(out string) string {
+	s := cleanDeviceText(out)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	switch {
+	case strings.Contains(low, "aarch64"), strings.Contains(low, "arm64"), strings.Contains(low, "armv8"):
+		return "aarch64"
+	case strings.Contains(low, "armv7"):
+		return "armv7l"
+	case strings.Contains(low, "armv6"):
+		return "armv6l"
+	case strings.Contains(low, "x86_64"), strings.Contains(low, "amd64"):
+		return "x86_64"
+	case strings.Contains(low, "riscv64"):
+		return "riscv64"
+	}
+	if m := cpuArchLineRe.FindStringSubmatch(s); len(m) == 2 {
+		switch m[1] {
+		case "8":
+			return "aarch64"
+		case "7":
+			return "armv7l"
+		case "6":
+			return "armv6l"
+		}
+	}
+	return ""
+}
+
+// archFromELFHeaderHex 解析 `od -An -tx1 -N 20` 的前 20 字节 ELF 头。
+// 原厂固件可能没有可用的 uname，但 /bin/busybox 必然是目标架构的 ELF。
+func archFromELFHeaderHex(out string) string {
+	fields := strings.Fields(cleanDeviceText(out))
+	if len(fields) < 20 {
+		return ""
+	}
+	raw := make([]byte, 20)
+	for i := 0; i < 20; i++ {
+		if len(fields[i]) != 2 {
+			return ""
+		}
+		v, err := strconv.ParseUint(fields[i], 16, 8)
+		if err != nil {
+			return ""
+		}
+		raw[i] = byte(v)
+	}
+	if raw[0] != 0x7f || raw[1] != 'E' || raw[2] != 'L' || raw[3] != 'F' {
+		return ""
+	}
+	var machine uint16
+	switch raw[5] {
+	case 1: // little endian
+		machine = uint16(raw[18]) | uint16(raw[19])<<8
+	case 2: // big endian
+		machine = uint16(raw[18])<<8 | uint16(raw[19])
+	default:
+		return ""
+	}
+	switch machine {
+	case 183: // EM_AARCH64
+		return "aarch64"
+	case 40: // EM_ARM
+		return "arm"
+	case 62: // EM_X86_64
+		return "x86_64"
+	case 3: // EM_386
+		return "i386"
+	case 243: // EM_RISCV
+		return "riscv64"
+	case 8: // EM_MIPS
+		return "mips"
 	}
 	return ""
 }

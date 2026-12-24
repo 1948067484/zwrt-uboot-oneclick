@@ -383,3 +383,76 @@ func TestBootReadOnlyDetectionIgnoresAuditModeText(t *testing.T) {
 		t.Fatalf("rw=NO must trigger mtd-rw unlock")
 	}
 }
+
+type brokenUnameStockClient struct {
+	cpuInfo string
+	elfHex  string
+}
+
+func (c brokenUnameStockClient) runCmd(cmd string, timeout time.Duration) (string, int, error) {
+	switch {
+	case strings.Contains(cmd, "uname"):
+		return "", 0, nil
+	case strings.Contains(cmd, "/proc/cpuinfo"):
+		return c.cpuInfo, 0, nil
+	case strings.Contains(cmd, "od -An -tx1"):
+		return c.elfHex, 0, nil
+	default:
+		return fakeNULProbeClient{}.runCmd(cmd, timeout)
+	}
+}
+func (c brokenUnameStockClient) runStream(cmd string, timeout time.Duration, onLine func(string)) (string, int, error) {
+	return "", 0, nil
+}
+func (c brokenUnameStockClient) uploadFile(remotePath string, data []byte, timeout time.Duration) error {
+	return nil
+}
+func (c brokenUnameStockClient) downloadFile(remotePath string, timeout time.Duration) ([]byte, error) {
+	return nil, nil
+}
+func (c brokenUnameStockClient) close() error { return nil }
+
+func TestFetchProbeFallsBackToProcCpuInfoWhenUnameEmpty(t *testing.T) {
+	c := brokenUnameStockClient{cpuInfo: "processor : 0\nBogoMIPS : 50.00\nCPU implementer : 0x41\nCPU architecture: 8\nCPU part : 0xd03\n"}
+	p, err := fetchProbe(c, func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Arch != "aarch64" {
+		t.Fatalf("expected cpuinfo CPU architecture 8 => aarch64, got %q", p.Arch)
+	}
+}
+
+func TestFetchProbeFallsBackToELFHeaderWhenUnameAndCpuInfoEmpty(t *testing.T) {
+	// AArch64 little-endian ELF header: 7f 45 4c 46 02 01 01 00 ... e_machine=0x00b7 at offset 18.
+	c := brokenUnameStockClient{elfHex: "7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 02 00 b7 00"}
+	p, err := fetchProbe(c, func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Arch != "aarch64" {
+		t.Fatalf("expected ELF e_machine 183 => aarch64, got %q", p.Arch)
+	}
+}
+
+func TestStockG7615V1BrokenUnameManualModePasses(t *testing.T) {
+	c := brokenUnameStockClient{
+		cpuInfo: "processor : 0\nCPU architecture: 8\n",
+	}
+	p, err := fetchProbe(c, func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.DTModel = "ZTE 132S"
+	p.ProcMTD = "mtd0: 10000000 00020000 \"whole flash\"\nmtd1: 00300000 00020000 \"u-boot\"\n"
+	det := detectionForBoard(boardBySlug["g7615"], *p, "手动指定（原厂固件模式）")
+	if err := ValidateDetection(det); err != nil {
+		t.Fatal(err)
+	}
+	if det.BootPart != "mtd1 (u-boot)" || det.BootPartSize != 3145728 {
+		t.Fatalf("unexpected boot part: %q %d", det.BootPart, det.BootPartSize)
+	}
+	if err := validateStockForceMode(det); err != nil {
+		t.Fatalf("stock G7615 V1 should pass: %v", err)
+	}
+}

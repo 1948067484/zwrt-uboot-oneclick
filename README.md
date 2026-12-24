@@ -10,6 +10,7 @@
 - 自动读取 `/proc/device-tree/compatible`、DT model、`/tmp/sysinfo/*`、`ubus system board`、`/proc/mtd`，自动匹配机型并校验 ARM64 架构与 boot 分区大小；型号不匹配或存在歧义时拒绝刷写。识别 `DISTRIB_ID='ZWRT'` 的 ZWRT 固件（并回退读取 `/etc/os-release`），不再将 ZWRT 误判为原厂固件；`uname -m` 偶发空输出时自动重试并回退到 `/bin/uname`、BusyBox `uname`、`uname -a`；若原厂固件 `uname` 完全失效，则从 `/proc/cpuinfo`（ARM64 `CPU architecture: 8` / `AArch64`）及 `/bin/busybox` ELF 头 `e_machine` 识别架构。
 - Telnet 上传安装器采用逐行确认流控，并在解码后校验字节数；即使设备无法关闭 tty 回显，也不会因回显文本误判校验结果或写入 0 字节安装器。
 - 原厂 G7615 V1 的通用 DT model `ZTE 132S` 会在同时匹配到 `mtd1 (u-boot)=3072 KiB` 和完整 G7615 V1 原厂分区布局时自动识别为 `g7615`；不满足完整布局时仍要求手动选择。
+- Telnet 上传在设备缺少 `base64` applet（如 ZWRT 默认 BusyBox 配置）时自动回退为 `gzip` 压缩 + POSIX `printf %b` 八进制转义脚本上传，再解压并校验字节数。
 - **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致。
 - 一键流程：上传安装器 → 远端 SHA256 校验 → `--check` 只读体检 → 只读时自动加载 `mtd-rw` → `--flash`（Slot B → Slot A → Env + 全分区回读校验）→ 自动下载原厂引导备份到 EXE 同目录 `backups/`。
 - 支持“仅做只读体检 (--check)”与“卸载/还原原厂引导 (--uninstall)”。

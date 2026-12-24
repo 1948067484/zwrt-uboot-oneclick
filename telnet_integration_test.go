@@ -438,7 +438,9 @@ func TestTelnetUploadWithEchoOnAndNoStty(t *testing.T) {
 	}
 }
 
-func TestTelnetUploadReportsDecodeFailureDespiteEcho(t *testing.T) {
+// ZWRT 默认 BusyBox 里 base64 / stty 均未启用；此时应自动回退到
+// gzip + POSIX printf 八进制脚本上传，并保证字节级一致。
+func TestTelnetUploadFallsBackWithoutBase64(t *testing.T) {
 	shim := makeShimDir(t, false)
 	for name, body := range map[string]string{
 		"stty":    "#!/bin/sh\nexit 1\n",
@@ -456,9 +458,21 @@ func TestTelnetUploadReportsDecodeFailureDespiteEcho(t *testing.T) {
 		t.Fatalf("dial with echo on failed: %v", err)
 	}
 	defer c.close()
+	data := make([]byte, 310000)
+	for i := range data {
+		data[i] = byte((i*53 + 7) % 256)
+	}
 	remote := filepath.Join(t.TempDir(), "installer.bin")
-	err = c.uploadFile(remote, []byte("not-empty"), 30*time.Second)
-	if err == nil || !strings.Contains(err.Error(), "解码失败") {
-		t.Fatalf("expected decode failure, got %v", err)
+	if err := c.uploadFile(remote, data, 60*time.Second); err != nil {
+		t.Fatalf("fallback upload without base64 failed: %v", err)
+	}
+	got, err := os.ReadFile(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSum := sha256.Sum256(data)
+	gotSum := sha256.Sum256(got)
+	if len(got) != len(data) || gotSum != wantSum {
+		t.Fatalf("uploaded data mismatch: size=%d want=%d sha=%x want=%x", len(got), len(data), gotSum, wantSum)
 	}
 }

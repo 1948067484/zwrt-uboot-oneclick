@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -668,10 +669,45 @@ func (t *telnetDevice) runStream(cmd string, timeout time.Duration, onLine func(
 	return t.execFramed(cmd, timeout, onLine)
 }
 
+func (t *telnetDevice) hasBase64() bool {
+	tok := randomToken()
+	okMarker := "__ZWRT_" + tok + "_B64OK__"
+	cmd := "if base64 </dev/null >/dev/null 2>&1 || busybox base64 </dev/null >/dev/null 2>&1; then\n" +
+		"  printf '\\137\\137ZWRT_" + tok + "_B64OK\\137\\137\\n'\n" +
+		"else\n" +
+		"  printf '\\137\\137ZWRT_" + tok + "_B64NO\\137\\137\\n'\n" +
+		"fi"
+	out, code, err := t.runCmd(cmd, 10*time.Second)
+	return err == nil && code == 0 && strings.Contains(out, okMarker)
+}
+
 func (t *telnetDevice) uploadFile(remotePath string, data []byte, timeout time.Duration) error {
+	if !t.hasBase64() {
+		return t.uploadFileGzipScript(remotePath, data, timeout)
+	}
 	t.execMu.Lock()
 	defer t.execMu.Unlock()
+	return t.uploadFileBase64Locked(remotePath, data, timeout)
+}
 
+func (t *telnetDevice) writeUploadLine(line string) error {
+	lineStart := t.bufLen()
+	if err := t.writeString(line + "\n"); err != nil {
+		return err
+	}
+	seg, ok, err := t.waitFor(lineStart, 15*time.Second, func(b []byte) bool {
+		return bytes.IndexByte(b, '@') >= 0
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("Telnet 上传等待远端确认超时：%s", tailText(seg, 160))
+	}
+	return nil
+}
+
+func (t *telnetDevice) uploadFileBase64Locked(remotePath string, data []byte, timeout time.Duration) error {
 	tok := randomToken()
 	readyMarker := "__ZWRT_" + tok + "_UPREADY__"
 	rxMarker := "__ZWRT_" + tok + "_UPRX__"
@@ -712,26 +748,16 @@ func (t *telnetDevice) uploadFile(remotePath string, data []byte, timeout time.D
 		return fmt.Errorf("Telnet 上传初始化超时：%s", tailText(seg, 160))
 	}
 
-	// 阶段 2：发送 base64 数据（2048 字符一行，逐行等待远端落盘确认）。
+	// 阶段 2：发送 base64 数据（512 字符一行，逐行等待远端落盘确认）。
 	encoded := base64.StdEncoding.EncodeToString(data)
-	const lineWidth = 2048
+	const lineWidth = 512
 	for i := 0; i < len(encoded); i += lineWidth {
 		end := i + lineWidth
 		if end > len(encoded) {
 			end = len(encoded)
 		}
-		lineStart := t.bufLen()
-		if err := t.writeString(encoded[i:end] + "\n"); err != nil {
+		if err := t.writeUploadLine(encoded[i:end]); err != nil {
 			return err
-		}
-		seg, ok, err := t.waitFor(lineStart, 15*time.Second, func(b []byte) bool {
-			return bytes.IndexByte(b, '@') >= 0
-		})
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("Telnet 上传等待远端确认超时：%s", tailText(seg, 160))
 		}
 	}
 
@@ -780,6 +806,125 @@ func (t *telnetDevice) uploadFile(remotePath string, data []byte, timeout time.D
 	}
 	if decCode != 0 || !strings.Contains(decOut, okMarker) {
 		return fmt.Errorf("Telnet 解码安装器失败（exit=%d）：%s", decCode, strings.TrimSpace(decOut))
+	}
+	return nil
+}
+
+// uploadFileGzipScript 用于 BusyBox 未启用 base64（如 ZWRT 默认配置）的设备：
+// 把 gzip 压缩后的数据转成 POSIX shell printf 八进制转义脚本，逐行流控上传后
+// 用 sh 执行脚本还原 .gz，再用内置 gzip 解压为安装器并校验字节数。
+func (t *telnetDevice) uploadFileGzipScript(remotePath string, data []byte, timeout time.Duration) error {
+	var gzBuf bytes.Buffer
+	zw := gzip.NewWriter(&gzBuf)
+	if _, err := zw.Write(data); err != nil {
+		return fmt.Errorf("压缩安装器失败：%w", err)
+	}
+	if err := zw.Close(); err != nil {
+		return fmt.Errorf("压缩安装器失败：%w", err)
+	}
+	payload := gzBuf.Bytes()
+
+	t.execMu.Lock()
+	defer t.execMu.Unlock()
+
+	tok := randomToken()
+	readyMarker := "__ZWRT_" + tok + "_UPREADY__"
+	rxMarker := "__ZWRT_" + tok + "_UPRX__"
+	endLine := "__ZWRT_" + tok + "_UPEND__"
+	scriptPath := remotePath + ".gen.sh"
+	gzPath := remotePath + ".gz"
+	qRemote := shellQuote(remotePath)
+	qScript := shellQuote(scriptPath)
+	qGz := shellQuote(gzPath)
+
+	var sb strings.Builder
+	sb.WriteString("stty -echo 2>/dev/null\n")
+	sb.WriteString("rm -f " + qScript + " " + qGz + "\n")
+	sb.WriteString(": > " + qScript + "\n")
+	sb.WriteString("printf '\\137\\137ZWRT_" + tok + "_UPREADY\\137\\137\\n'\n")
+	sb.WriteString("while IFS= read -r __zwrt_line; do\n")
+	sb.WriteString("  if [ \"$__zwrt_line\" = \"" + endLine + "\" ]; then\n")
+	sb.WriteString("    printf '\\137\\137ZWRT_" + tok + "_UPRX\\137\\137\\n'\n")
+	sb.WriteString("    break\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  printf '%s\\n' \"$__zwrt_line\" >> " + qScript + "\n")
+	sb.WriteString("  printf '@'\n")
+	sb.WriteString("done\n")
+
+	start := t.bufLen()
+	if err := t.writeString(sb.String()); err != nil {
+		return err
+	}
+	seg, ok, err := t.waitFor(start, 15*time.Second, func(b []byte) bool {
+		return bytes.Contains(b, []byte(readyMarker))
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("Telnet 上传初始化超时：%s", tailText(seg, 160))
+	}
+
+	const chunkBytes = 256
+	for i := 0; i < len(payload); i += chunkBytes {
+		end := i + chunkBytes
+		if end > len(payload) {
+			end = len(payload)
+		}
+		var line strings.Builder
+		line.WriteString("printf '%b' '")
+		for _, b := range payload[i:end] {
+			fmt.Fprintf(&line, "\\0%03o", b)
+		}
+		line.WriteString("' >> ")
+		line.WriteString(qGz)
+		if err := t.writeUploadLine(line.String()); err != nil {
+			return err
+		}
+	}
+
+	rxStart := t.bufLen()
+	if err := t.writeString(endLine + "\n"); err != nil {
+		return err
+	}
+	seg, ok, err = t.waitFor(rxStart, timeout, func(b []byte) bool {
+		return bytes.Contains(b, []byte(rxMarker))
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("Telnet 上传超时（%d 字节压缩数据）：%s", len(payload), tailText(seg, 160))
+	}
+
+	okMarker := "__ZWRT_" + tok + "_UPLOAD_OK__"
+	sizeErrMarker := "__ZWRT_" + tok + "_UPLOAD_SIZE_ERR__"
+	decodeErrMarker := "__ZWRT_" + tok + "_UPLOAD_DECODE_ERR__"
+	decodeCmd := "if sh " + qScript + " 2>/dev/null && { gzip -dc < " + qGz + " > " + qRemote + " 2>/dev/null || busybox gzip -dc < " + qGz + " > " + qRemote + " 2>/dev/null || busybox gunzip -c < " + qGz + " > " + qRemote + " 2>/dev/null; }; then\n" +
+		"  rm -f " + qScript + " " + qGz + "\n" +
+		"  chmod 755 " + qRemote + "\n" +
+		"  __zwrt_sz=$(wc -c < " + qRemote + " 2>/dev/null | tr -d ' ')\n" +
+		"  if [ \"$__zwrt_sz\" = \"" + strconv.Itoa(len(data)) + "\" ]; then\n" +
+		"    printf '\\137\\137ZWRT_" + tok + "_UPLOAD_OK\\137\\137\\n'\n" +
+		"  else\n" +
+		"    printf '\\137\\137ZWRT_" + tok + "_UPLOAD_SIZE_ERR\\137\\137 got=%s want=" + strconv.Itoa(len(data)) + "\\n' \"$__zwrt_sz\"\n" +
+		"  fi\n" +
+		"else\n" +
+		"  rm -f " + qScript + " " + qGz + "\n" +
+		"  printf '\\137\\137ZWRT_" + tok + "_UPLOAD_DECODE_ERR\\137\\137\\n'\n" +
+		"fi\n"
+	decOut, decCode, err := t.execFramed(decodeCmd, timeout, nil)
+	if err != nil {
+		return fmt.Errorf("Telnet 解压安装器失败：%w", err)
+	}
+	if strings.Contains(decOut, sizeErrMarker) {
+		return fmt.Errorf("Telnet 上传字节数校验失败：%s", strings.TrimSpace(decOut))
+	}
+	if strings.Contains(decOut, decodeErrMarker) {
+		return fmt.Errorf("Telnet gzip 解压失败（设备缺少 base64/gzip 或脚本执行失败）：%s", strings.TrimSpace(decOut))
+	}
+	if decCode != 0 || !strings.Contains(decOut, okMarker) {
+		return fmt.Errorf("Telnet 解压安装器失败（exit=%d）：%s", decCode, strings.TrimSpace(decOut))
 	}
 	return nil
 }

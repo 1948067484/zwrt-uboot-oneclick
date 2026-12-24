@@ -299,10 +299,48 @@ func MatchBoard(p DeviceProbe) (*Detection, error) {
 		return nil, fmt.Errorf("设备型号存在歧义，无法自动确定：%s", strings.Join(names, " / "))
 	}
 	if len(all) == 0 || all[0].score < 60 {
+		if det := matchStockGenericPlatform(p); det != nil {
+			return det, nil
+		}
 		return nil, errors.New("未匹配到受支持的 ZWRT 机型（需要明确的 compatible 或设备 model 信息）")
 	}
 	win := all[0]
 	return detectionForBoard(win.b, p, strings.Join(win.why, " + ")), nil
+}
+
+// matchStockGenericPlatform 识别原厂 G7615 V1 的通用 DT 型号 `ZTE 132S`。
+// 该型号本身不足以区分机型，因此同时要求 mtd1(u-boot)=3072 KiB 且具备
+// G7615 V1 原厂完整分区布局，避免仅凭通用型号误刷其他设备。
+func matchStockGenericPlatform(p DeviceProbe) *Detection {
+	if !strings.EqualFold(strings.TrimSpace(p.DTModel), "ZTE 132S") {
+		return nil
+	}
+	parts := ParseProcMtd(p.ProcMTD)
+	if len(parts) == 0 {
+		return nil
+	}
+	names := map[string]bool{}
+	bootOK := false
+	for _, part := range parts {
+		name := strings.ToLower(strings.TrimSpace(part.Name))
+		names[name] = true
+		if name == "u-boot" && part.Size == 3145728 {
+			bootOK = true
+		}
+	}
+	if !bootOK {
+		return nil
+	}
+	for _, required := range []string{"others", "parameter tags", "wlan", "usercfg", "framework", "framework1", "dbus", "kernel1", "kernel2", "plugin_data", "rootfs1", "rootfs2"} {
+		if !names[required] {
+			return nil
+		}
+	}
+	b, ok := boardBySlug["g7615"]
+	if !ok {
+		return nil
+	}
+	return detectionForBoard(b, p, "原厂 DT model ZTE 132S + G7615 V1 分区布局（u-boot 3072 KiB）")
 }
 
 // detectionForBoard 在自动匹配失败（例如原厂固件 DT compatible 为通用值）时，

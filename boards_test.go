@@ -484,3 +484,43 @@ func TestResolveManualBoardIndexPrefersDisplayedSelection(t *testing.T) {
 		t.Fatalf("empty text should fall back to current index, got %d", got)
 	}
 }
+
+func TestStockG7615V1Zte132SAutoMatches(t *testing.T) {
+	p := DeviceProbe{
+		DTModel: "ZTE 132S",
+		Arch:    "aarch64",
+		ProcMTD: `dev:    size   erasesize  name
+mtd0: 10000000 00020000 "whole flash"
+mtd1: 00300000 00020000 "u-boot"
+mtd2: 00200000 00020000 "others"
+mtd3: 00400000 00020000 "parameter tags"
+mtd4: 00400000 00020000 "wlan"
+mtd5: 00800000 00020000 "usercfg"
+mtd6: 01000000 00020000 "framework"
+mtd7: 01000000 00020000 "framework1"
+mtd8: 00200000 00020000 "dbus"
+mtd9: 03000000 00020000 "kernel1"
+mtd10: 03000000 00020000 "kernel2"
+mtd11: 06800000 00020000 "plugin_data"
+mtd12: 02420000 00020000 "rootfs1"
+mtd13: 02b20000 00020000 "rootfs2"`,
+	}
+	det, err := MatchBoard(p)
+	if err != nil {
+		t.Fatalf("ZTE 132S G7615 V1 stock layout should auto match: %v", err)
+	}
+	if det.Board.Slug != "g7615" {
+		t.Fatalf("got %s, want g7615", det.Board.Slug)
+	}
+	if err := ValidateDetection(det); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateStockForceMode(det); err != nil {
+		t.Fatal(err)
+	}
+	p.DTModel = "ZTE 132S"
+	p.ProcMTD = "mtd0: 10000000 00020000 \"whole flash\"\nmtd1: 00300000 00020000 \"u-boot\"\n"
+	if _, err := MatchBoard(p); err == nil {
+		t.Fatal("generic ZTE 132S without full G7615 V1 layout must not auto match")
+	}
+}

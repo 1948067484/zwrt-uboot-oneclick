@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.12"
+const appVersion = "v1.0.13"
 
 type App struct {
 	mw *walk.MainWindow
@@ -469,6 +469,7 @@ func (a *App) startTask(fn func()) {
 }
 
 func (a *App) failTask(title string, err error) {
+	traceStage("task failed: " + title + ": " + strings.ReplaceAll(err.Error(), "\n", " | "))
 	a.logf("[失败] %s：%v", title, err)
 	a.setStatus("失败："+title, colRed)
 	a.setDetail(fmt.Sprintf("%v", err), colRed)
@@ -617,6 +618,7 @@ func (a *App) uploadAndCheck(c deviceClient, det *Detection, forceBoard bool, lo
 			return out, fmt.Errorf("mtd-rw 解锁后 boot 分区仍然为只读，已停止刷写")
 		}
 	}
+	traceStage("stock: upload and check PASS force=" + fmt.Sprintf("%v", forceBoard))
 	return out, nil
 }
 
@@ -642,6 +644,7 @@ func (a *App) performFlash(c deviceClient, det *Detection, forceBoard, wantBacku
 		a.failTask("刷写失败或回读校验未通过", fmt.Errorf("安装器返回 exit=%d，未检测到 DONE 标记", code))
 		return
 	}
+	traceStage(fmt.Sprintf("stock: flash DONE marker ok exit=%d", code))
 	a.setProgress(85)
 	var backupLocal string
 	if wantBackup {
@@ -671,6 +674,7 @@ func (a *App) performFlash(c deviceClient, det *Detection, forceBoard, wantBacku
 	if !wantReboot {
 		msg += "\n\n设备尚未重启，请自行确认后重启。"
 	}
+	traceStage(fmt.Sprintf("stock: performFlash SUCCESS slug=%s backup=%q reboot=%v", det.Board.Slug, backupLocal, wantReboot))
 	a.setStatus("刷写成功："+det.Board.Model, colGreen)
 	a.setDetail("ZWRT U-Boot 安装完成，Slot B / Slot A / Env 与全分区回读校验均通过。", colGreen)
 	a.showMsg("刷写成功", msg, walk.MsgBoxOK|walk.MsgBoxIconInformation)

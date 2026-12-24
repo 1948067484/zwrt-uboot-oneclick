@@ -257,7 +257,10 @@ func (t *telnetDevice) login(conf SSHConf) error {
 		return fmt.Errorf("登录被拒绝：%s", tailText(seg, 160))
 	}
 	if looksLikeShellPrompt(string(seg)) && !containsLoginPrompt(string(seg)) {
-		return t.setupShell()
+		if err := t.setupShell(); err != nil {
+			return err
+		}
+		return t.ensureRoot(conf)
 	}
 
 	// 发送账号（支持默认 root 或手动填写的任意账号）。
@@ -300,7 +303,97 @@ func (t *telnetDevice) login(conf SSHConf) error {
 			return fmt.Errorf("等待密码提示或 shell 超时：%s", tailText(seg, 160))
 		}
 	}
-	return t.setupShell()
+	if err := t.setupShell(); err != nil {
+		return err
+	}
+	return t.ensureRoot(conf)
+}
+
+// ensureRoot 适用于原厂固件只开放普通账号（如 admin）的机型。
+// 登录后若当前不是 uid 0，会自动执行一次 su -；若出现密码提示则使用登录密码，
+// 提权成功后重新初始化 shell，确保后续安装器命令以 root 执行。
+func (t *telnetDevice) ensureRoot(conf SSHConf) error {
+	out, code, err := t.runCmd("id -u", 6*time.Second)
+	if err == nil && code == 0 && strings.TrimSpace(out) == "0" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("读取当前用户权限失败：%w", err)
+	}
+
+	// 当前普通用户 shell 的 PS1 已在 setupShell 中清空；给 su - 后的新登录 shell
+	// 留一个可识别的默认提示符（若 /etc/profile 自行设置 PS1 则以其为准）。
+	if _, _, err := t.runCmd("PS1='# '; export PS1", 5*time.Second); err != nil {
+		return fmt.Errorf("准备 su - 提权环境失败：%w", err)
+	}
+	start := t.bufLen()
+	if err := t.writeString("su -\n"); err != nil {
+		return err
+	}
+	seg, ok, err := t.waitFor(start, 8*time.Second, func(b []byte) bool {
+		s := string(b)
+		return suFailed(s) || containsPasswordPrompt(s) || looksLikeShellPrompt(s)
+	})
+	if err != nil {
+		return fmt.Errorf("执行 su - 失败：%w", err)
+	}
+	if suFailed(string(seg)) {
+		return fmt.Errorf("su - 提权失败：%s", tailText(seg, 160))
+	}
+	if !ok {
+		return fmt.Errorf("执行 su - 后未识别到密码提示或 root shell：%s", tailText(seg, 160))
+	}
+	if containsPasswordPrompt(string(seg)) {
+		passStart := t.bufLen()
+		if err := t.writeString(conf.Password + "\n"); err != nil {
+			return err
+		}
+		seg, ok, err = t.waitFor(passStart, 8*time.Second, func(b []byte) bool {
+			s := string(b)
+			return suFailed(s) || looksLikeShellPrompt(s)
+		})
+		if err != nil {
+			return fmt.Errorf("提交 su - 密码失败：%w", err)
+		}
+		if suFailed(string(seg)) {
+			return fmt.Errorf("su - 密码校验失败：%s", tailText(seg, 160))
+		}
+		if !ok {
+			return fmt.Errorf("su - 密码提交后未进入 root shell：%s", tailText(seg, 160))
+		}
+	}
+	if err := t.setupShell(); err != nil {
+		return fmt.Errorf("su - 提权后初始化 shell 失败：%w", err)
+	}
+	out, code, err = t.runCmd("id -u", 6*time.Second)
+	if err != nil {
+		return fmt.Errorf("提权后检查 uid 失败：%w", err)
+	}
+	if code != 0 || strings.TrimSpace(out) != "0" {
+		return fmt.Errorf("su - 后仍未获得 root 权限（id -u 输出：%q，exit=%d）", strings.TrimSpace(out), code)
+	}
+	return nil
+}
+
+func suFailed(s string) bool {
+	low := strings.ToLower(s)
+	for _, needle := range []string{
+		"su: incorrect password",
+		"su: authentication failure",
+		"authentication failure",
+		"su: must be suid",
+		"su: permission denied",
+		"su: unknown user",
+		"su: no such user",
+		"su: command not found",
+		"sh: su: not found",
+		"su: not found",
+	} {
+		if strings.Contains(low, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *telnetDevice) setupShell() error {

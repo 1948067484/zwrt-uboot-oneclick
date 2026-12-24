@@ -104,14 +104,19 @@ func (s *mockTelnetServer) attachShell(conn net.Conn) {
 	}
 
 	envFile := filepath.Join(s.shimDir, "shell.env")
-	_ = os.WriteFile(envFile, []byte("PS1='root@ZWRT:~# '\n"), 0644)
+	mockRoot, ps1 := "1", "root@ZWRT:~# "
+	if s.user != "" && s.user != "root" {
+		mockRoot, ps1 = "0", "admin@ZWRT:~$ "
+	}
+	_ = os.WriteFile(envFile, []byte("PS1='"+ps1+"'\n"), 0644)
 	cmd := exec.Command("/bin/sh", "-i")
 	cmd.Env = []string{
 		"PATH=" + s.shimDir + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"HOME=/tmp",
 		"TERM=dumb",
 		"ENV=" + envFile,
-		"PS1=root@ZWRT:~# ",
+		"PS1=" + ps1,
+		"ZWRT_MOCK_ROOT=" + mockRoot,
 	}
 	cmd.Stdin = slave
 	cmd.Stdout = slave
@@ -163,7 +168,23 @@ esac
 	unameSh := `#!/bin/sh
 if [ "$1" = "-m" ]; then echo aarch64; else exec /bin/uname "$@"; fi
 `
-	for name, body := range map[string]string{"cat": catSh, "uname": unameSh, "ubus": ubusSh} {
+	idSh := `#!/bin/sh
+if [ "$ZWRT_MOCK_ROOT" = "0" ]; then echo 1000; else echo 0; fi
+`
+	suSh := `#!/bin/sh
+if [ "$ZWRT_MOCK_ROOT" = "1" ]; then exec /bin/sh -i; fi
+printf 'Password: '
+IFS= read -r __zwrt_pw
+if [ "$__zwrt_pw" = "secret" ]; then
+  printf '\n'
+  export ZWRT_MOCK_ROOT=1
+  export PS1='root@ZWRT:~# '
+  exec /bin/sh -i
+fi
+echo 'su: incorrect password'
+exit 1
+`
+	for name, body := range map[string]string{"cat": catSh, "uname": unameSh, "ubus": ubusSh, "id": idSh, "su": suSh} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -293,4 +314,41 @@ func TestTelnetNegotiationReply(t *testing.T) {
 		t.Fatalf("unexpected negotiation reply: %v", buf)
 	}
 	_ = c2.Close()
+}
+
+func TestTelnetAdminAutoSuRoot(t *testing.T) {
+	shim := makeShimDir(t, true)
+	t.Setenv("PATH", shim+":"+os.Getenv("PATH"))
+	addr := startMockTelnetServer(t, "admin", "secret", shim, false)
+	host, port, _ := net.SplitHostPort(addr)
+	c, err := dialTelnet(SSHConf{Host: host, Port: port, User: "admin", Password: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	out, code, err := c.runCmd("id -u", 10*time.Second)
+	if err != nil || code != 0 || strings.TrimSpace(out) != "0" {
+		t.Fatalf("expected root after su -, code=%d err=%v out=%q", code, err, out)
+	}
+	det, err := detectDevice(c, func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if det.Board.Slug != "f7005mv3" {
+		t.Fatalf("stock detect got %s", det.Board.Slug)
+	}
+}
+
+func TestTelnetAdminWrongSuPassword(t *testing.T) {
+	shim := makeShimDir(t, true)
+	addr := startMockTelnetServer(t, "admin", "secret", shim, false)
+	host, port, _ := net.SplitHostPort(addr)
+	c, err := dialTelnet(SSHConf{Host: host, Port: port, User: "admin", Password: "wrong"})
+	if err == nil {
+		c.close()
+		t.Fatal("expected login failure")
+	}
+	if !strings.Contains(err.Error(), "密码校验失败") && !strings.Contains(err.Error(), "登录失败") {
+		t.Fatalf("unexpected error: %v", err)
+	}
 }

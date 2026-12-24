@@ -259,6 +259,7 @@ func main() {
 	}
 	a.logf("ZWRT U-Boot 一键刷机工具已启动，内嵌构建 %s，共加载 %d 款机型安装器。", buildCommit, len(boards))
 	a.logf("使用步骤：选择 SSH 或 Telnet、填写地址与账号密码（无密码可勾选“无密码登录”）→ 点击“自动检测型号”或“一键刷入 U-Boot”；原厂固件可点击“原厂固件刷 U-Boot”。")
+	a.logf("Telnet 使用 admin 等普通账号登录后会自动执行 su - 提权；若 su 提示密码，将使用填写的登录密码。")
 	func() {
 		defer func() {
 			if r := recover(); r != nil {

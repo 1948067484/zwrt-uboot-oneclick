@@ -456,3 +456,31 @@ func TestStockG7615V1BrokenUnameManualModePasses(t *testing.T) {
 		t.Fatalf("stock G7615 V1 should pass: %v", err)
 	}
 }
+
+func TestResolveManualBoardIndexPrefersDisplayedSelection(t *testing.T) {
+	var g7615Idx int
+	for i, b := range boards {
+		if b.Slug == "g7615" {
+			g7615Idx = i + 1
+			break
+		}
+	}
+	if g7615Idx == 0 {
+		t.Fatal("g7615 board missing")
+	}
+	g7615 := boards[g7615Idx-1]
+	label := g7615.Slug + " — " + g7615.Model
+
+	if got := resolveManualBoardIndex(0, label); got != g7615Idx {
+		t.Fatalf("stale index 0 with displayed %q should resolve to %d, got %d", label, g7615Idx, got)
+	}
+	if got := resolveManualBoardIndex(-1, label); got != g7615Idx {
+		t.Fatalf("text fallback failed: got %d, want %d", got, g7615Idx)
+	}
+	if got := resolveManualBoardIndex(g7615Idx, "自动识别（推荐）"); got != 0 {
+		t.Fatalf("auto label should resolve to 0, got %d", got)
+	}
+	if got := resolveManualBoardIndex(g7615Idx, ""); got != g7615Idx {
+		t.Fatalf("empty text should fall back to current index, got %d", got)
+	}
+}

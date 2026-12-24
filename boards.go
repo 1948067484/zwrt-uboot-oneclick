@@ -218,6 +218,26 @@ func modelMatchScore(b Board, texts []string) (int, string) {
 	return best, bestWhy
 }
 
+// resolveManualBoardIndex 以控件当前选择为准，并支持按显示文本反查，
+// 避免缓存索引未随下拉框更新时误走“自动识别”分支。
+func resolveManualBoardIndex(currentIndex int, text string) int {
+	text = strings.TrimSpace(text)
+	if text != "" {
+		if strings.HasPrefix(text, "自动识别") {
+			return 0
+		}
+		for i, b := range boards {
+			if text == fmt.Sprintf("%s — %s", b.Slug, b.Model) {
+				return i + 1
+			}
+		}
+	}
+	if currentIndex >= 0 && currentIndex <= len(boards) {
+		return currentIndex
+	}
+	return -1
+}
+
 func MatchBoard(p DeviceProbe) (*Detection, error) {
 	compatSet := map[string]bool{}
 	for _, c := range p.Compat {

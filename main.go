@@ -292,6 +292,13 @@ func (a *App) onManualBoardChanged() {
 }
 
 func (a *App) selectedManualBoardIndex() int {
+	if a.manualBoardCB != nil {
+		idx := resolveManualBoardIndex(a.manualBoardCB.CurrentIndex(), a.manualBoardCB.Text())
+		if idx >= 0 {
+			a.manualBoardIdx = idx
+			return idx
+		}
+	}
 	if a.manualBoardIdx < 0 || a.manualBoardIdx > len(boards) {
 		return 0
 	}

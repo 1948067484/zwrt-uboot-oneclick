@@ -402,3 +402,63 @@ func TestTelnetAdminAutoSuWithEchoOnAndNoStty(t *testing.T) {
 		t.Fatalf("expected root after su - with echo on, code=%d err=%v out=%q", code, err, out)
 	}
 }
+
+// 回显无法关闭且 tty 输入较慢时，安装器上传必须逐行确认并完整落盘，
+// 不能因回显中的成功标记误判，也不能留下 0 字节文件。
+func TestTelnetUploadWithEchoOnAndNoStty(t *testing.T) {
+	shim := makeShimDir(t, false)
+	for name, body := range map[string]string{"stty": "#!/bin/sh\nexit 1\n", "busybox": "#!/bin/sh\nexit 1\n"} {
+		if err := os.WriteFile(filepath.Join(shim, name), []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addr := startMockTelnetServer(t, "root", "secret", shim, false)
+	host, port, _ := net.SplitHostPort(addr)
+	c, err := dialTelnet(SSHConf{Host: host, Port: port, User: "root", Password: "secret"})
+	if err != nil {
+		t.Fatalf("dial with echo on failed: %v", err)
+	}
+	defer c.close()
+	data := make([]byte, 300000)
+	for i := range data {
+		data[i] = byte((i*37 + 11) % 251)
+	}
+	remote := filepath.Join(t.TempDir(), "installer.bin")
+	if err := c.uploadFile(remote, data, 60*time.Second); err != nil {
+		t.Fatalf("upload with echo on failed: %v", err)
+	}
+	got, err := os.ReadFile(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSum := sha256.Sum256(data)
+	gotSum := sha256.Sum256(got)
+	if len(got) != len(data) || gotSum != wantSum {
+		t.Fatalf("uploaded data mismatch: size=%d want=%d sha=%x want=%x", len(got), len(data), gotSum, wantSum)
+	}
+}
+
+func TestTelnetUploadReportsDecodeFailureDespiteEcho(t *testing.T) {
+	shim := makeShimDir(t, false)
+	for name, body := range map[string]string{
+		"stty":    "#!/bin/sh\nexit 1\n",
+		"base64":  "#!/bin/sh\nexit 1\n",
+		"busybox": "#!/bin/sh\nexit 1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(shim, name), []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addr := startMockTelnetServer(t, "root", "secret", shim, false)
+	host, port, _ := net.SplitHostPort(addr)
+	c, err := dialTelnet(SSHConf{Host: host, Port: port, User: "root", Password: "secret"})
+	if err != nil {
+		t.Fatalf("dial with echo on failed: %v", err)
+	}
+	defer c.close()
+	remote := filepath.Join(t.TempDir(), "installer.bin")
+	err = c.uploadFile(remote, []byte("not-empty"), 30*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "解码失败") {
+		t.Fatalf("expected decode failure, got %v", err)
+	}
+}

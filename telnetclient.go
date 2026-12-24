@@ -693,6 +693,9 @@ func (t *telnetDevice) uploadFile(remotePath string, data []byte, timeout time.D
 	sb.WriteString("    break\n")
 	sb.WriteString("  fi\n")
 	sb.WriteString("  printf '%s\\n' \"$__zwrt_line\" >> " + qB64 + "\n")
+	// 每写入一行回一个不在 base64 字母表中的 '@'，由发送端逐行等待确认，
+	// 避免路由器 tty 输入缓冲较慢时大批量数据被丢字节（回显开启时更明显）。
+	sb.WriteString("  printf '@'\n")
 	sb.WriteString("done\n")
 
 	start := t.bufLen()
@@ -709,32 +712,26 @@ func (t *telnetDevice) uploadFile(remotePath string, data []byte, timeout time.D
 		return fmt.Errorf("Telnet 上传初始化超时：%s", tailText(seg, 160))
 	}
 
-	// 阶段 2：发送 base64 数据（512 字符一行，避免超过 tty canonical 行缓冲）。
+	// 阶段 2：发送 base64 数据（2048 字符一行，逐行等待远端落盘确认）。
 	encoded := base64.StdEncoding.EncodeToString(data)
-	const lineWidth = 512
-	const linesPerChunk = 6
-	var chunk strings.Builder
-	linesInChunk := 0
+	const lineWidth = 2048
 	for i := 0; i < len(encoded); i += lineWidth {
 		end := i + lineWidth
 		if end > len(encoded) {
 			end = len(encoded)
 		}
-		chunk.WriteString(encoded[i:end])
-		chunk.WriteByte('\n')
-		linesInChunk++
-		if linesInChunk >= linesPerChunk {
-			if err := t.writeString(chunk.String()); err != nil {
-				return err
-			}
-			chunk.Reset()
-			linesInChunk = 0
-			time.Sleep(1 * time.Millisecond)
-		}
-	}
-	if chunk.Len() > 0 {
-		if err := t.writeString(chunk.String()); err != nil {
+		lineStart := t.bufLen()
+		if err := t.writeString(encoded[i:end] + "\n"); err != nil {
 			return err
+		}
+		seg, ok, err := t.waitFor(lineStart, 15*time.Second, func(b []byte) bool {
+			return bytes.IndexByte(b, '@') >= 0
+		})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("Telnet 上传等待远端确认超时：%s", tailText(seg, 160))
 		}
 	}
 
@@ -754,24 +751,34 @@ func (t *telnetDevice) uploadFile(remotePath string, data []byte, timeout time.D
 	}
 
 	// 阶段 4：base64 解码到目标路径并校验字节数。
+	// 结果标记通过转义字节输出，避免 tty 回显命令源码时误命中成功标记。
+	okMarker := "__ZWRT_" + tok + "_UPLOAD_OK__"
+	sizeErrMarker := "__ZWRT_" + tok + "_UPLOAD_SIZE_ERR__"
+	decodeErrMarker := "__ZWRT_" + tok + "_UPLOAD_DECODE_ERR__"
 	decodeCmd := "if (base64 -d < " + qB64 + " > " + qRemote + " 2>/dev/null) || (busybox base64 -d < " + qB64 + " > " + qRemote + " 2>/dev/null); then\n" +
 		"  rm -f " + qB64 + "\n" +
 		"  chmod 755 " + qRemote + "\n" +
 		"  __zwrt_sz=$(wc -c < " + qRemote + " 2>/dev/null | tr -d ' ')\n" +
 		"  if [ \"$__zwrt_sz\" = \"" + strconv.Itoa(len(data)) + "\" ]; then\n" +
-		"    echo __ZWRT_UPLOAD_OK__\n" +
+		"    printf '\\137\\137ZWRT_" + tok + "_UPLOAD_OK\\137\\137\\n'\n" +
 		"  else\n" +
-		"    echo __ZWRT_UPLOAD_SIZE_ERR__ got=$__zwrt_sz want=" + strconv.Itoa(len(data)) + "\n" +
+		"    printf '\\137\\137ZWRT_" + tok + "_UPLOAD_SIZE_ERR\\137\\137 got=%s want=" + strconv.Itoa(len(data)) + "\\n' \"$__zwrt_sz\"\n" +
 		"  fi\n" +
 		"else\n" +
 		"  rm -f " + qB64 + "\n" +
-		"  echo __ZWRT_UPLOAD_DECODE_ERR__\n" +
+		"  printf '\\137\\137ZWRT_" + tok + "_UPLOAD_DECODE_ERR\\137\\137\\n'\n" +
 		"fi\n"
 	decOut, decCode, err := t.execFramed(decodeCmd, timeout, nil)
 	if err != nil {
 		return fmt.Errorf("Telnet 解码安装器失败：%w", err)
 	}
-	if decCode != 0 || !strings.Contains(decOut, "__ZWRT_UPLOAD_OK__") {
+	if strings.Contains(decOut, sizeErrMarker) {
+		return fmt.Errorf("Telnet 上传字节数校验失败：%s", strings.TrimSpace(decOut))
+	}
+	if strings.Contains(decOut, decodeErrMarker) {
+		return fmt.Errorf("Telnet base64 解码失败：%s", strings.TrimSpace(decOut))
+	}
+	if decCode != 0 || !strings.Contains(decOut, okMarker) {
 		return fmt.Errorf("Telnet 解码安装器失败（exit=%d）：%s", decCode, strings.TrimSpace(decOut))
 	}
 	return nil

@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.14"
+const appVersion = "v1.0.15"
 
 type App struct {
 	mw *walk.MainWindow

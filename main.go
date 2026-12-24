@@ -263,7 +263,7 @@ func main() {
 		defer func() {
 			if r := recover(); r != nil {
 				path := writeCrashLog("主界面", r)
-				_ = walk.MsgBox(a.mw, "程序异常（已拦截）", fmt.Sprintf("主界面发生异常：%v\n\n日志：\n%s", r, path), walk.MsgBoxOK|walk.MsgBoxIconError)
+				_ = walk.MsgBox(a.mw, "程序异常（已拦截）", stripNUL(fmt.Sprintf("主界面发生异常：%v\n\n日志：\n%s", r, path)), walk.MsgBoxOK|walk.MsgBoxIconError)
 			}
 		}()
 		a.mw.Run()
@@ -345,25 +345,27 @@ func (a *App) onNoPassChanged() {
 }
 
 func (a *App) logf(format string, args ...interface{}) {
-	line := fmt.Sprintf(format, args...)
+	line := stripNUL(fmt.Sprintf(format, args...))
 	if a.mw == nil || a.logEdit == nil {
 		return
 	}
 	a.mw.Synchronize(func() {
-		a.logEdit.AppendText(line + "\r\n")
+		a.logEdit.AppendText(stripNUL(line) + "\r\n")
 	})
 }
 
 func (a *App) setStatus(text string, col walk.Color) {
+	text = stripNUL(text)
 	a.mw.Synchronize(func() {
-		_ = a.statusLabel.SetText(text)
+		_ = a.statusLabel.SetText(stripNUL(text))
 		a.statusLabel.SetTextColor(col)
 	})
 }
 
 func (a *App) setDetail(text string, col walk.Color) {
+	text = stripNUL(text)
 	a.mw.Synchronize(func() {
-		_ = a.detailLabel.SetText(text)
+		_ = a.detailLabel.SetText(stripNUL(text))
 		a.detailLabel.SetTextColor(col)
 	})
 }
@@ -390,8 +392,10 @@ func (a *App) runOnUI(fn func()) {
 }
 
 func (a *App) showMsg(title, body string, style walk.MsgBoxStyle) {
+	title = stripNUL(title)
+	body = stripNUL(body)
 	a.runOnUI(func() {
-		walk.MsgBox(a.mw, title, body, style)
+		walk.MsgBox(a.mw, stripNUL(title), stripNUL(body), style)
 	})
 }
 
@@ -518,7 +522,7 @@ func (a *App) onDetect() {
 	defer a.recoverUI("自动检测型号")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
 		return
 	}
 	mode := a.connMode
@@ -560,7 +564,7 @@ func (a *App) confirmFlash(det *Detection, forceBoard bool) bool {
 		det.Board.Model, det.Board.Slug, det.Board.Soc, det.MatchReason, extra, det.Board.Slug)
 	var ret int
 	a.runOnUI(func() {
-		ret = walk.MsgBox(a.mw, "确认刷入 ZWRT U-Boot", msg, walk.MsgBoxYesNo|walk.MsgBoxIconQuestion)
+		ret = walk.MsgBox(a.mw, "确认刷入 ZWRT U-Boot", stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion)
 	})
 	return ret == walk.DlgCmdYes
 }
@@ -666,7 +670,7 @@ func (a *App) onOneClick() {
 	defer a.recoverUI("一键刷入 U-Boot")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
 		return
 	}
 	mode := a.connMode
@@ -719,7 +723,7 @@ func (a *App) onStockFlash() {
 	defer a.recoverUI("原厂固件刷 U-Boot")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
 		return
 	}
 	mode := a.connMode
@@ -802,7 +806,7 @@ func (a *App) onStockFlash() {
 		traceStage("stock: showing confirm dialog")
 		a.runOnUI(func() {
 			traceStage("stock: confirm dialog on UI thread")
-			ret = walk.MsgBox(a.mw, "确认原厂固件刷 U-Boot", msg, walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
+			ret = walk.MsgBox(a.mw, "确认原厂固件刷 U-Boot", stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
 		})
 		traceStage(fmt.Sprintf("stock: confirm result=%d", ret))
 		if ret != walk.DlgCmdYes {
@@ -821,7 +825,7 @@ func (a *App) onCheckOnly() {
 	defer a.recoverUI("只读体检")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
 		return
 	}
 	mode := a.connMode
@@ -866,7 +870,7 @@ func (a *App) onUninstall() {
 	defer a.recoverUI("卸载/还原原厂")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
 		return
 	}
 	mode := a.connMode
@@ -894,7 +898,7 @@ func (a *App) onUninstall() {
 		}
 		var ret int
 		a.runOnUI(func() {
-			ret = walk.MsgBox(a.mw, "确认卸载", fmt.Sprintf("设备：%s（%s）\n\n将擦除 Slot A/B 并还原原厂 bootcmd，保留原厂 Env 与配置池。\n确认继续吗？", det.Board.Model, det.Board.Slug), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
+			ret = walk.MsgBox(a.mw, "确认卸载", stripNUL(fmt.Sprintf("设备：%s（%s）\n\n将擦除 Slot A/B 并还原原厂 bootcmd，保留原厂 Env 与配置池。\n确认继续吗？", det.Board.Model, det.Board.Slug)), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
 		})
 		if ret != walk.DlgCmdYes {
 			a.logf("用户取消卸载。")
@@ -933,7 +937,7 @@ func (a *App) onModels() {
 		sb.WriteString(fmt.Sprintf("%2d. %-18s %-32s [%s]\n", i+1, b.Slug, b.Model, b.Soc))
 	}
 	sb.WriteString("\n自动校验依据：/proc/device-tree/compatible、DT model、/tmp/sysinfo/model、ubus system board、/proc/mtd。\n仅 g100s_17n3 默认不允许一键刷入（仅 TTL 纯内存测试）。")
-	walk.MsgBox(a.mw, "支持的 ZWRT U-Boot 机型", sb.String(), walk.MsgBoxOK|walk.MsgBoxIconInformation)
+	walk.MsgBox(a.mw, "支持的 ZWRT U-Boot 机型", stripNUL(sb.String()), walk.MsgBoxOK|walk.MsgBoxIconInformation)
 }
 
 var _ *ssh.Client

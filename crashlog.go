@@ -31,7 +31,7 @@ func (a *App) recoverUI(where string) {
 		a.busy = false
 		if a.mw != nil {
 			walk.MsgBox(a.mw, "程序异常（已拦截）",
-				fmt.Sprintf("操作发生异常，程序未退出。\n\n位置：%s\n错误：%v\n\n错误日志：\n%s\n\n请把该日志发给助手继续定位。", where, r, path),
+				stripNUL(fmt.Sprintf("操作发生异常，程序未退出。\n\n位置：%s\n错误：%v\n\n错误日志：\n%s\n\n请把该日志发给助手继续定位。", where, r, path)),
 				walk.MsgBoxOK|walk.MsgBoxIconError)
 		}
 	}

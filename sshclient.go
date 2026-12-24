@@ -266,29 +266,30 @@ func fetchProbe(c deviceClient, logf func(string, ...interface{})) (*DeviceProbe
 		}
 		return out
 	}
-	p.CompatRaw = cmdAndLog("device-tree compatible", "cat /proc/device-tree/compatible 2>/dev/null || cat /sys/firmware/devicetree/base/compatible 2>/dev/null", 15*time.Second)
-	p.Compat = splitNulNewline(p.CompatRaw)
-	p.DTModel = strings.TrimSpace(cmdAndLog("device-tree model", "cat /proc/device-tree/model 2>/dev/null || cat /sys/firmware/devicetree/base/model 2>/dev/null", 15*time.Second))
-	p.SysModel = strings.TrimSpace(cmdAndLog("/tmp/sysinfo/model", "cat /tmp/sysinfo/model 2>/dev/null", 15*time.Second))
-	p.SysBoardName = strings.TrimSpace(cmdAndLog("/tmp/sysinfo/board_name", "cat /tmp/sysinfo/board_name 2>/dev/null", 15*time.Second))
-	p.OpenWrtRelease = strings.TrimSpace(cmdAndLog("/etc/openwrt_release", "cat /etc/openwrt_release 2>/dev/null", 15*time.Second))
-	p.ProcMTD = cmdAndLog("/proc/mtd", "cat /proc/mtd 2>/dev/null", 15*time.Second)
-	p.Arch = strings.TrimSpace(cmdAndLog("uname -m", "uname -m 2>/dev/null", 15*time.Second))
+	rawCompat := cmdAndLog("device-tree compatible", "cat /proc/device-tree/compatible 2>/dev/null || cat /sys/firmware/devicetree/base/compatible 2>/dev/null", 15*time.Second)
+	p.Compat = splitNulNewline(rawCompat)
+	p.CompatRaw = stripNUL(rawCompat)
+	p.DTModel = cleanDeviceText(cmdAndLog("device-tree model", "cat /proc/device-tree/model 2>/dev/null || cat /sys/firmware/devicetree/base/model 2>/dev/null", 15*time.Second))
+	p.SysModel = cleanDeviceText(cmdAndLog("/tmp/sysinfo/model", "cat /tmp/sysinfo/model 2>/dev/null", 15*time.Second))
+	p.SysBoardName = cleanDeviceText(cmdAndLog("/tmp/sysinfo/board_name", "cat /tmp/sysinfo/board_name 2>/dev/null", 15*time.Second))
+	p.OpenWrtRelease = cleanDeviceText(cmdAndLog("/etc/openwrt_release", "cat /etc/openwrt_release 2>/dev/null", 15*time.Second))
+	p.ProcMTD = stripNUL(cmdAndLog("/proc/mtd", "cat /proc/mtd 2>/dev/null", 15*time.Second))
+	p.Arch = cleanDeviceText(cmdAndLog("uname -m", "uname -m 2>/dev/null", 15*time.Second))
 
 	ubus := cmdAndLog("ubus system board", "ubus call system board 2>/dev/null", 15*time.Second)
 	if strings.TrimSpace(ubus) != "" {
 		var obj map[string]interface{}
 		if json.Unmarshal([]byte(ubus), &obj) == nil {
 			if s, ok := obj["board_name"].(string); ok {
-				p.UbusBoard = s
+				p.UbusBoard = cleanDeviceText(s)
 			}
 			if s, ok := obj["model"].(string); ok {
-				p.UbusModel = s
+				p.UbusModel = cleanDeviceText(s)
 			}
 			if arr, ok := obj["compatible"].([]interface{}); ok {
 				for _, v := range arr {
 					if s, ok := v.(string); ok {
-						p.UbusCompatible = append(p.UbusCompatible, s)
+						p.UbusCompatible = append(p.UbusCompatible, cleanDeviceText(s))
 					}
 				}
 			}

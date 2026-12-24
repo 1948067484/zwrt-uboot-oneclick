@@ -109,6 +109,20 @@ type Detection struct {
 	InstallerSize int
 }
 
+// stripNUL removes NUL bytes from device output. Windows GUI text APIs reject
+// strings containing NUL (syscall.UTF16FromString panics), while procfs and
+// sysfs files such as /proc/device-tree/model are NUL-terminated.
+func stripNUL(s string) string {
+	if strings.IndexByte(s, 0) < 0 {
+		return s
+	}
+	return strings.ReplaceAll(s, "\x00", "")
+}
+
+func cleanDeviceText(s string) string {
+	return strings.TrimSpace(stripNUL(s))
+}
+
 func splitNulNewline(raw string) []string {
 	f := func(r rune) bool { return r == 0 || r == '\n' || r == '\r' }
 	parts := strings.FieldsFunc(raw, f)

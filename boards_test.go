@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMatchG7615AV5(t *testing.T) {
@@ -131,5 +132,72 @@ func TestStockForceModeCommands(t *testing.T) {
 	det = detectionForBoard(boardBySlug["f7005mv3"], p, "manual")
 	if err := ValidateDetection(det); err == nil {
 		t.Fatalf("expected boot size mismatch")
+	}
+}
+
+func TestCleanDeviceTextStripsNUL(t *testing.T) {
+	if got := cleanDeviceText("ZTE ZXHN G7615AV5\x00"); got != "ZTE ZXHN G7615AV5" {
+		t.Fatalf("cleanDeviceText got %q", got)
+	}
+}
+
+type fakeNULProbeClient struct{}
+
+func (fakeNULProbeClient) runCmd(cmd string, timeout time.Duration) (string, int, error) {
+	switch {
+	case strings.Contains(cmd, "device-tree/compatible"):
+		return "zte,g7615av5\x00zte,zxhn-g7615av5\x00zte,zx279133\x00", 0, nil
+	case strings.Contains(cmd, "device-tree/model"):
+		return "ZTE ZXHN G7615AV5\x00", 0, nil
+	case strings.Contains(cmd, "/tmp/sysinfo/model"):
+		return "ZTE ZXHN G7615AV5\x00", 0, nil
+	case strings.Contains(cmd, "/tmp/sysinfo/board_name"):
+		return "zte,g7615av5\x00", 0, nil
+	case strings.Contains(cmd, "uname -m"):
+		return "aarch64\x00", 0, nil
+	default:
+		return "", 0, nil
+	}
+}
+
+func (fakeNULProbeClient) runStream(cmd string, timeout time.Duration, onLine func(string)) (string, int, error) {
+	return "", 0, nil
+}
+func (fakeNULProbeClient) uploadFile(remotePath string, data []byte, timeout time.Duration) error {
+	return nil
+}
+func (fakeNULProbeClient) downloadFile(remotePath string, timeout time.Duration) ([]byte, error) {
+	return nil, nil
+}
+func (fakeNULProbeClient) close() error { return nil }
+
+func TestFetchProbeStripsNUL(t *testing.T) {
+	p, err := fetchProbe(fakeNULProbeClient{}, func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{
+		"CompatRaw":      p.CompatRaw,
+		"DTModel":        p.DTModel,
+		"SysModel":       p.SysModel,
+		"SysBoardName":   p.SysBoardName,
+		"OpenWrtRelease": p.OpenWrtRelease,
+		"ProcMTD":        p.ProcMTD,
+		"Arch":           p.Arch,
+		"UbusBoard":      p.UbusBoard,
+		"UbusModel":      p.UbusModel,
+	}
+	for name, v := range values {
+		if strings.IndexByte(v, 0) >= 0 {
+			t.Fatalf("%s still contains NUL: %q", name, v)
+		}
+	}
+	for _, v := range p.Compat {
+		if strings.IndexByte(v, 0) >= 0 {
+			t.Fatalf("Compat contains NUL: %q", v)
+		}
+	}
+	if p.DTModel != "ZTE ZXHN G7615AV5" || p.Arch != "aarch64" || len(p.Compat) != 3 {
+		t.Fatalf("unexpected probe: %+v", p)
 	}
 }

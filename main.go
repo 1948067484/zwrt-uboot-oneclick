@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.19"
+const appVersion = "v1.0.20"
 
 type App struct {
 	mw *walk.MainWindow
@@ -78,14 +78,14 @@ func main() {
 						TextColor: colBlue,
 					},
 					TextLabel{
-						Text:      "HF3  ·  29 款机型  ·  传输校验",
+						Text:      "HF3  ·  30 款机型  ·  传输校验",
 						Font:      Font{Family: "Microsoft YaHei UI", PointSize: 10},
 						TextColor: colGray,
 					},
 				},
 			},
 			TextLabel{
-				Text:      fmt.Sprintf("内嵌 zwrt-uboot %s 全部 29 款安装器；支持 SSH/Telnet、无密码登录与原厂固件强刷模式，自动校验机型与 boot 分区后刷入 Slot B → Slot A → Env。", buildCommit),
+				Text:      fmt.Sprintf("内嵌 zwrt-uboot %s 全部 30 款安装器；支持 SSH/Telnet、无密码登录与原厂固件强刷模式，自动校验机型与 boot 分区后刷入 Slot B → Slot A → Env。", buildCommit),
 				TextColor: colGray,
 				MinSize:   Size{Width: 920},
 			},
@@ -514,7 +514,13 @@ func (a *App) logDetection(det *Detection) {
 	a.logf("匹配结果      : %s（slug=%s，SoC=%s）", det.Board.Model, det.Board.Slug, det.Board.Soc)
 	a.logf("匹配依据      : %s", det.MatchReason)
 	if det.BootPart != "" {
-		a.logf("boot 分区     : %s，%d KiB（机型期望 %d KiB，校验一致）", det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
+		if det.BootPartSplit {
+			a.logf("boot 分区     : %s，%d KiB + u-boot-env %d KiB（3 MiB split 布局，校验一致）",
+				det.BootPart, det.BootPartSize/1024,
+				(det.Board.Mtd1Size-det.BootPartSize)/1024)
+		} else {
+			a.logf("boot 分区     : %s，%d KiB（机型期望 %d KiB，校验一致）", det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
+		}
 	} else if det.Warning != "" {
 		a.logf("提示          : %s", det.Warning)
 	}
@@ -527,6 +533,9 @@ func (a *App) logDetection(det *Detection) {
 func (a *App) updateDetailSuccess(det *Detection) {
 	status := fmt.Sprintf("型号校验通过：%s（%s / %s）", det.Board.Model, det.Board.Slug, det.Board.Soc)
 	detail := fmt.Sprintf("匹配依据：%s；boot 分区：%s", det.MatchReason, det.BootPart)
+	if det.BootPartSplit {
+		detail += "（2.5 MiB u-boot + 0.5 MiB u-boot-env split）"
+	}
 	if det.BootPart == "" {
 		detail = fmt.Sprintf("匹配依据：%s；%s", det.MatchReason, det.Warning)
 	}
@@ -895,8 +904,12 @@ func (a *App) onStockFlash() {
 		if !IsStockFirmware(*p) {
 			stockLine = "⚠ 当前系统不是原厂固件（" + SystemTypeLabel(*p) + "），仍将强制使用 --force-board 模式"
 		}
-		msg := fmt.Sprintf("确认使用原厂固件模式刷入 ZWRT U-Boot？\n\n设备：%s（%s）\n%s\n匹配依据：%s\nboot 分区：%s，%d KiB（期望 %d KiB）\n\n原厂固件的 DT compatible 通常与 ZWRT 不同，安装器会使用 --force-board；请务必确认机型与 boot 分区大小完全一致。\n\n确认继续吗？",
-			det.Board.Model, det.Board.Slug, stockLine, det.MatchReason, det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
+		bootDesc := fmt.Sprintf("%s，%d KiB（期望 %d KiB）", det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
+		if det.BootPartSplit {
+			bootDesc = fmt.Sprintf("%s，2.5 MiB u-boot + 0.5 MiB u-boot-env split（逻辑 3 MiB）", det.BootPart)
+		}
+		msg := fmt.Sprintf("确认使用原厂固件模式刷入 ZWRT U-Boot？\n\n设备：%s（%s）\n%s\n匹配依据：%s\nboot 分区：%s\n\n原厂固件的 DT compatible 通常与 ZWRT 不同，安装器会使用 --force-board；请务必确认机型与 boot 分区大小完全一致。\n\n确认继续吗？",
+			det.Board.Model, det.Board.Slug, stockLine, det.MatchReason, bootDesc)
 		var ret int
 		traceStage("stock: showing confirm dialog")
 		a.runOnUI(func() {

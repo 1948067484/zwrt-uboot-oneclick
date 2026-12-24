@@ -20,7 +20,7 @@ var boardsJSON []byte
 //go:embed assets/installers/zwrt-uboot-install-*
 var installerFS embed.FS
 
-const buildCommit = "2656d4c0"
+const buildCommit = "f286a731"
 
 type Board struct {
 	Slug           string   `json:"slug"`
@@ -103,6 +103,7 @@ type Detection struct {
 	MatchReason   string
 	BootPart      string
 	BootPartSize  int64
+	BootPartSplit bool
 	FlashAllowed  bool
 	BlockReason   string
 	Warning       string
@@ -419,6 +420,22 @@ func isBootPartName(name string) bool {
 	return false
 }
 
+// G100P-17N3 256M 在 ZWRT 分区表里把逻辑 3 MiB 引导区拆成
+// 2.5 MiB u-boot + 0.5 MiB u-boot-env 两个相邻 MTD；安装器会校验两者的
+// sysfs offset 后按一个 3 MiB 逻辑视图读写。
+func isSplitUbootEnvLayout(parts []MtdPart, boot MtdPart) bool {
+	if boot.Size != 0x280000 || !strings.EqualFold(strings.TrimSpace(boot.Name), "u-boot") {
+		return false
+	}
+	for _, p := range parts {
+		if strings.EqualFold(strings.TrimSpace(p.Name), "u-boot-env") &&
+			p.Size == 0x80000 && p.Erase == boot.Erase {
+			return true
+		}
+	}
+	return false
+}
+
 func ValidateDetection(det *Detection) error {
 	p := det.Probe
 	if p.Arch != "" && !strings.Contains(strings.ToLower(p.Arch), "aarch64") && !strings.Contains(strings.ToLower(p.Arch), "arm64") {
@@ -442,8 +459,11 @@ func ValidateDetection(det *Detection) error {
 		det.BootPart = bp.Dev + " (" + bp.Name + ")"
 		det.BootPartSize = bp.Size
 		if det.Board.Mtd1Size > 0 && bp.Size != det.Board.Mtd1Size {
-			return fmt.Errorf("boot 分区大小校验失败：设备 %s = %d KiB，但机型 %s 期望 %d KiB，已拒绝操作",
-				bp.Name, bp.Size/1024, det.Board.Slug, det.Board.Mtd1Size/1024)
+			if det.Board.Mtd1Size != 0x300000 || !isSplitUbootEnvLayout(parts, bp) {
+				return fmt.Errorf("boot 分区大小校验失败：设备 %s = %d KiB，但机型 %s 期望 %d KiB，已拒绝操作",
+					bp.Name, bp.Size/1024, det.Board.Slug, det.Board.Mtd1Size/1024)
+			}
+			det.BootPartSplit = true
 		}
 	} else {
 		det.Warning = "未能从 /proc/mtd 定位 boot/u-boot 分区，将由安装器内置逻辑进行分区校验"

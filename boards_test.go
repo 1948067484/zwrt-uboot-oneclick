@@ -97,6 +97,59 @@ func TestModelFallbackFromStock(t *testing.T) {
 	}
 }
 
+func TestG100P256MStockAndZwrtBootLayouts(t *testing.T) {
+	p := DeviceProbe{
+		Compat:  []string{"zte,g100p-17n3-256m", "zte,zx279133"},
+		DTModel: "ZTE ZXEN G100P-17N3 (256 MiB NAND)",
+		Arch:    "aarch64",
+		ProcMTD: `dev:    size   erasesize  name
+mtd0: 00280000 00020000 "u-boot"
+mtd1: 00080000 00020000 "u-boot-env"
+mtd7: 01000000 00020000 "kernel"
+mtd8: 0d500000 00020000 "ubi"
+`,
+	}
+	det, err := MatchBoard(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if det.Board.Slug != "g100p_17n3_256m" {
+		t.Fatalf("got %s", det.Board.Slug)
+	}
+	if err := ValidateDetection(det); err != nil {
+		t.Fatal(err)
+	}
+	if !det.BootPartSplit || det.BootPart != "mtd0 (u-boot)" || det.BootPartSize != 0x280000 {
+		t.Fatalf("expected split 2.5 MiB boot layout, got %+v", det)
+	}
+	if err := validateStockForceMode(det); err != nil {
+		t.Fatalf("split layout should satisfy boot size check: %v", err)
+	}
+
+	// The split view is only accepted when the 0.5 MiB u-boot-env MTD exists.
+	p.ProcMTD = "mtd0: 00280000 00020000 \"u-boot\"\n"
+	det, err = MatchBoard(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateDetection(det); err == nil {
+		t.Fatal("2.5 MiB u-boot without u-boot-env must be rejected")
+	}
+
+	// Stock G100P 256M uses one 3 MiB u-boot partition; keep accepting it.
+	p.ProcMTD = "mtd0: 10000000 00020000 \"whole flash\"\nmtd1: 00300000 00020000 \"u-boot\"\n"
+	det, err = MatchBoard(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateDetection(det); err != nil {
+		t.Fatal(err)
+	}
+	if det.BootPartSplit || det.BootPartSize != 0x300000 {
+		t.Fatalf("stock 3 MiB layout must remain non-split: %+v", det)
+	}
+}
+
 func TestInstallAssetsEmbedded(t *testing.T) {
 	for _, b := range boards {
 		h, n, err := installerSHA256(b.Slug)
@@ -365,6 +418,7 @@ func TestChooseMtdRWMatchesKernel(t *testing.T) {
 
 func TestLatestInstallerAssetsImported(t *testing.T) {
 	want := map[string]string{
+		"g100p_17n3_256m": "6ae4e9c09daad50cf208db8ce58d37b473591863d9a2ce10760d9c9a33c40a9d",
 		"sg350h": "c35907865795ccf84023c6029d65d9c1e185fd57fa825afad6e9211327a0ed0e",
 		"sg651h": "9f089ad4bba61855f7772e56ebb3d3c4751ea33e81de6642b785b13cb39ee61c",
 	}

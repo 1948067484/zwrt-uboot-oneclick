@@ -4,19 +4,20 @@
 > 直接下载已编译的 Windows x64 版：https://github.com/1948067484/zwrt-uboot-oneclick/releases/latest
 
 ## 功能
-- 内嵌 `zwrt-uboot` 最新构建 `2656d4c0`（GitHub Actions Run `51511192095`）的 **全部 29 款量产机型**单文件安装器（`assets/installers/`）。
+- 内嵌 `zwrt-uboot` 构建 `f286a731` 的 **全部 30 款量产机型**单文件安装器（`assets/installers/`）；新增 `g100p_17n3_256m`（G100P-17N3 256 MiB），并支持 ZWRT 下 2.5 MiB `u-boot` + 0.5 MiB `u-boot-env` 的 split 布局。
 - 支持 **SSH / Telnet 两个按钮切换连接**：切换时自动在 22 / 23 端口间切换；Telnet 为明文，仅建议在可信局域网使用。
 - 支持填写账号、密码，以及 **无密码登录**（勾选“无密码登录”或密码留空）；Telnet 同时兼容需要密码、空密码、以及免登录直接进入 shell 的设备。Telnet 使用普通账号（如 `admin`）登录后若当前不是 root，会自动执行 `su -` 提权（若提示密码则使用登录密码）；root 登录会直接通过 UID 判定跳过 `su`，且对无法关闭 tty 回显的原厂固件做了命令回显过滤和 BusyBox `stty` 兜底。
 - 自动读取 `/proc/device-tree/compatible`、DT model、`/tmp/sysinfo/*`、`ubus system board`、`/proc/mtd`，自动匹配机型并校验 ARM64 架构与 boot 分区大小；型号不匹配或存在歧义时拒绝刷写。识别 `DISTRIB_ID='ZWRT'` 的 ZWRT 固件（并回退读取 `/etc/os-release`），不再将 ZWRT 误判为原厂固件；`uname -m` 偶发空输出时自动重试并回退到 `/bin/uname`、BusyBox `uname`、`uname -a`；若原厂固件 `uname` 完全失效，则从 `/proc/cpuinfo`（ARM64 `CPU architecture: 8` / `AArch64`）及 `/bin/busybox` ELF 头 `e_machine` 识别架构。
 - Telnet 上传安装器采用 HF3 方案：每行不超过 200 字符、每 4 行用会话随机标记与批次号确认；先以 256 字节全字节值样本自检，再依次尝试 base64、xxd、awk 十六进制和 printf 八进制，最终以远端 SHA256 校验通过后才提交正式文件，并支持「仅测试上传」只读排查。
 - 原厂 G7615 V1 的通用 DT model `ZTE 132S` 会在同时匹配到 `mtd1 (u-boot)=3072 KiB` 和完整 G7615 V1 原厂分区布局时自动识别为 `g7615`；不满足完整布局时仍要求手动选择。
 - 即使原厂设备缺少 `base64`、`xxd`、`awk`，也可回退到 POSIX `printf` 八进制写法完成传输；临时文件位于 `/tmp/.zwrt-*`，校验失败自动清理。
-- **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；若只读体检报告原厂 Stage-2 含 `bootzpon=1`，刷写前会二次确认并自动附加 `--force-bootzpon` 以通过安装器 FAIL-CLOSED 门禁；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致。
+- **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；若只读体检报告原厂 Stage-2 含 `bootzpon=1`，刷写前会二次确认并自动附加 `--force-bootzpon` 以通过安装器 FAIL-CLOSED 门禁；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致；G100P-17N3 256M 的 2.5 MiB `u-boot` + 0.5 MiB `u-boot-env` split 也按 3 MiB 逻辑布局校验。
 - 一键流程：上传安装器 → 远端 SHA256 校验 → `--check` 只读体检 → 只读时自动加载 `mtd-rw` → `--flash`（Slot B → Slot A → Env + 全分区回读校验）→ 自动下载原厂引导备份到 EXE 同目录 `backups/`。
 - 支持“仅做只读体检 (--check)”与“卸载/还原原厂引导 (--uninstall)”。
 - 仅在 `--check` 报告 boot 分区 `rw=NO`（例如 ZWRT/OpenWrt 下由 DTS 锁只读）时才加载 `mtd-rw.ko`：优先加载设备已有模块，其次读取 EXE 同目录覆盖文件，最后使用工具箱内置的 `mtd-rw.ko`（适配 ZWRT `7.3.10` 内核，校验 `uname -r` 与模块 `vermagic` 一致后才上传）。**原厂固件 boot/mtd1 本身可写，不需要解锁，也不会尝试加载 `mtd-rw.ko`。**
 - 默认不自动重启设备；不修改原厂 Stage-1/Stage-2。
 - 注意：`g100s_17n3` 默认锁死 mtd1 写入，仅支持 TTL 纯内存测试，界面会拒绝一键刷入。
+- 注意：`g100p_17n3_256m` 已完成编译、主机仿真和真机只读 `--check`；尚未在真机执行 `--flash`，首次使用请先按 TTL 教程做纯内存测试。
 
 ## 使用
 1. 双击 `ZWRT-U-Boot-OneClick-Windows-x64.exe`。
@@ -35,10 +36,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 
 ## 单元/模拟测试
 ```bash
-go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go \
-  boards_test.go ssh_integration_test.go telnet_integration_test.go transfer_test.go
+go test .
 ```
-包含 29 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程测试。
+包含 30 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、G100P 2.5M+0.5M split 引导布局测试、模拟 SSH 全流程及 Linux 下模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程测试。Windows 上 `go test .` 会按构建标签跳过 Linux 专用集成测试。
 
 ## 免责声明与注意事项
 - 本工具会写入设备 Flash 引导分区，存在变砖风险；请仅在**你拥有或已获授权**的设备上使用，并自行承担刷机风险。
@@ -52,6 +52,6 @@ go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go \
 
 ## 第三方组件与许可
 - 本项目源代码采用 [MIT License](LICENSE)。
-- `assets/installers/` 中的单文件安装器由 [zwrt-uboot](https://github.com/1948067484/zwrt-uboot) 构建（构建标识 `2656d4c0`），其中 U-Boot 相关代码遵循其上游许可证（见 zwrt-uboot 仓库中的 `COPYING`）。
+- `assets/installers/` 中的单文件安装器由 [zwrt-uboot](https://github.com/1948067484/zwrt-uboot) 构建（构建标识 `f286a731`），其中 U-Boot 相关代码遵循其上游许可证（见 zwrt-uboot 仓库中的 `COPYING`）。
 - 内置 `assets/mtd-rw.ko` 为 GPL 内核模块（适用于 ZWRT 7.3.10 内核，解锁只读 MTD 分区用于刷写）。
 - GUI 使用 [github.com/lxn/walk](https://github.com/lxn/walk)，SSH 使用 [golang.org/x/crypto/ssh](https://pkg.go.dev/golang.org/x/crypto/ssh)。

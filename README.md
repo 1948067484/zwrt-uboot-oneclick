@@ -8,9 +8,9 @@
 - 支持 **SSH / Telnet 两个按钮切换连接**：切换时自动在 22 / 23 端口间切换；Telnet 为明文，仅建议在可信局域网使用。
 - 支持填写账号、密码，以及 **无密码登录**（勾选“无密码登录”或密码留空）；Telnet 同时兼容需要密码、空密码、以及免登录直接进入 shell 的设备。Telnet 使用普通账号（如 `admin`）登录后若当前不是 root，会自动执行 `su -` 提权（若提示密码则使用登录密码）；root 登录会直接通过 UID 判定跳过 `su`，且对无法关闭 tty 回显的原厂固件做了命令回显过滤和 BusyBox `stty` 兜底。
 - 自动读取 `/proc/device-tree/compatible`、DT model、`/tmp/sysinfo/*`、`ubus system board`、`/proc/mtd`，自动匹配机型并校验 ARM64 架构与 boot 分区大小；型号不匹配或存在歧义时拒绝刷写。识别 `DISTRIB_ID='ZWRT'` 的 ZWRT 固件（并回退读取 `/etc/os-release`），不再将 ZWRT 误判为原厂固件；`uname -m` 偶发空输出时自动重试并回退到 `/bin/uname`、BusyBox `uname`、`uname -a`；若原厂固件 `uname` 完全失效，则从 `/proc/cpuinfo`（ARM64 `CPU architecture: 8` / `AArch64`）及 `/bin/busybox` ELF 头 `e_machine` 识别架构。
-- Telnet 上传安装器采用逐行确认流控，并在解码后校验字节数；即使设备无法关闭 tty 回显，也不会因回显文本误判校验结果或写入 0 字节安装器。
+- Telnet 上传安装器采用 HF3 方案：每行不超过 200 字符、每 4 行用会话随机标记与批次号确认；先以 256 字节全字节值样本自检，再依次尝试 base64、xxd、awk 十六进制和 printf 八进制，最终以远端 SHA256 校验通过后才提交正式文件，并支持「仅测试上传」只读排查。
 - 原厂 G7615 V1 的通用 DT model `ZTE 132S` 会在同时匹配到 `mtd1 (u-boot)=3072 KiB` 和完整 G7615 V1 原厂分区布局时自动识别为 `g7615`；不满足完整布局时仍要求手动选择。
-- Telnet 上传在设备缺少 `base64` applet（如 ZWRT 默认 BusyBox 配置）时自动回退为 `gzip` 压缩 + POSIX `printf %b` 八进制转义脚本上传，再解压并校验字节数。
+- 即使原厂设备缺少 `base64`、`xxd`、`awk`，也可回退到 POSIX `printf` 八进制写法完成传输；临时文件位于 `/tmp/.zwrt-*`，校验失败自动清理。
 - **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致。
 - 一键流程：上传安装器 → 远端 SHA256 校验 → `--check` 只读体检 → 只读时自动加载 `mtd-rw` → `--flash`（Slot B → Slot A → Env + 全分区回读校验）→ 自动下载原厂引导备份到 EXE 同目录 `backups/`。
 - 支持“仅做只读体检 (--check)”与“卸载/还原原厂引导 (--uninstall)”。
@@ -22,21 +22,21 @@
 1. 双击 `ZWRT-U-Boot-OneClick-Windows-x64.exe`。
 2. 选择连接方式：`● SSH（加密）` 或 `● Telnet（明文）`；端口默认 22 / 23，可手动改。
 3. 填写设备 IP（默认 `192.168.1.1`）、端口、用户名、密码；无密码设备勾选“无密码登录”。
-4. 点击“自动检测型号”确认匹配结果，或直接点击“一键刷入 U-Boot”。
+4. 点击“自动检测型号”确认匹配结果，或直接点击“一键刷入 U-Boot”。若 Telnet 传输出错，可先点击“仅测试上传”验证传输链路。
 5. 原厂固件（例如 DT compatible 为 `zte,133`、型号无法自动识别）请点击“原厂固件刷 U-Boot”，必要时在“原厂固件模式机型”下拉框手动指定机型；工具会校验 boot 分区大小并要求二次确认。
 6. 刷写成功后按提示重启设备；原厂引导备份保存在 EXE 同目录的 `backups/`。
 
 ## 重新构建（Linux 交叉编译）
 ```bash
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
-  -ldflags "-H=windowsgui -s -w" -o zwrt-uboot-oneclick.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+  -ldflags "-H=windowsgui -buildid=" -o zwrt-uboot-oneclick.exe .
 ```
 图标/清单资源位于 `app.ico`、`app.manifest`、`rsrc_windows_amd64.syso`。
 
 ## 单元/模拟测试
 ```bash
-go test boards.go device.go mtdrw.go sshclient.go telnetclient.go \
-  boards_test.go ssh_integration_test.go telnet_integration_test.go
+go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go \
+  boards_test.go ssh_integration_test.go telnet_integration_test.go transfer_test.go
 ```
 包含 29 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程测试。
 

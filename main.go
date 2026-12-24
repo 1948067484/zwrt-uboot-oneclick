@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.16"
+const appVersion = "v1.0.17"
 
 type App struct {
 	mw *walk.MainWindow
@@ -37,6 +37,7 @@ type App struct {
 	downloadBackupCB *walk.CheckBox
 	rebootCB         *walk.CheckBox
 
+	btnTransfer   *walk.PushButton
 	btnDetect     *walk.PushButton
 	btnOneClick   *walk.PushButton
 	btnStockFlash *walk.PushButton
@@ -57,7 +58,7 @@ var (
 
 func main() {
 	a := &App{connMode: connModeSSH}
-	title := fmt.Sprintf("ZWRT U-Boot 一键刷机工具 · 全机型集成版（%s · %s）", buildCommit, appVersion)
+	title := fmt.Sprintf("ZWRT U-Boot 一键刷机工具 · Telnet HF3 修复版（%s · %s）", buildCommit, appVersion)
 	err := MainWindow{
 		AssignTo: &a.mw,
 		Title:    title,
@@ -77,7 +78,7 @@ func main() {
 						TextColor: colBlue,
 					},
 					TextLabel{
-						Text:      "全 29 款 ZX279132 / ZX279133 机型 · 自动型号校验",
+						Text:      "HF3  ·  29 款机型  ·  传输校验",
 						Font:      Font{Family: "Microsoft YaHei UI", PointSize: 10},
 						TextColor: colGray,
 					},
@@ -112,6 +113,12 @@ func main() {
 								AssignTo:         &a.noPassCB,
 								Text:             "无密码登录",
 								OnCheckedChanged: a.onNoPassChanged,
+							},
+							PushButton{
+								AssignTo:  &a.btnTransfer,
+								Text:      "仅测试上传",
+								MinSize:   Size{Width: 125, Height: 30},
+								OnClicked: a.onTransfer,
 							},
 							TextLabel{
 								AssignTo:  &a.connHint,
@@ -260,7 +267,7 @@ func main() {
 		panic(err)
 	}
 	a.logf("ZWRT U-Boot 一键刷机工具已启动（%s），内嵌构建 %s，共加载 %d 款机型安装器。", appVersion, buildCommit, len(boards))
-	a.logf("使用步骤：选择 SSH 或 Telnet、填写地址与账号密码（无密码可勾选“无密码登录”）→ 点击“自动检测型号”或“一键刷入 U-Boot”；原厂固件可点击“原厂固件刷 U-Boot”。")
+	a.logf("HF3 非官方修复版。先选择 Telnet 并点击「仅测试上传」。这个测试只用 /tmp，不执行安装器、不写分区、不重启。")
 	a.logf("Telnet 使用 admin 等普通账号登录后会自动执行 su - 提权；若 su 提示密码，将使用填写的登录密码。")
 	func() {
 		defer func() {
@@ -440,7 +447,7 @@ func (a *App) startTask(fn func()) {
 	}
 	a.busy = true
 	a.progressBar.SetValue(0)
-	btns := []*walk.PushButton{a.btnDetect, a.btnOneClick, a.btnStockFlash, a.btnCheck, a.btnUninstall, a.btnModels, a.btnSSH, a.btnTelnet}
+	btns := []*walk.PushButton{a.btnDetect, a.btnTransfer, a.btnOneClick, a.btnStockFlash, a.btnCheck, a.btnUninstall, a.btnModels, a.btnSSH, a.btnTelnet}
 	for _, b := range btns {
 		if b != nil {
 			b.SetEnabled(false)
@@ -527,6 +534,55 @@ func (a *App) updateDetailSuccess(det *Detection) {
 	}
 	a.setStatus(status, colGreen)
 	a.setDetail(detail, colGray)
+}
+
+func (a *App) onTransfer() {
+	defer a.recoverUI("仅测试上传")
+	if a.connMode != connModeTelnet {
+		walk.MsgBox(a.mw, "仅测试上传", "请先选择 Telnet。此测试只验证 Telnet 传输。", walk.MsgBoxOK|walk.MsgBoxIconInformation)
+		return
+	}
+	conf, err := a.readConf()
+	if err != nil {
+		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		return
+	}
+	slug := "g7615av5"
+	if i := a.selectedManualBoardIndex(); i > 0 && i <= len(boards) {
+		slug = boards[i-1].Slug
+	}
+	a.startTask(func() {
+		traceStage("transfer: upload test start " + appVersion + " slug=" + slug)
+		a.setStatus("仅测试上传 · 不执行安装器", colBlue)
+		a.setDetail("连接 Telnet，准备临时文件…", colGray)
+		data, e := installerBytes(slug)
+		if e != nil {
+			a.failTask("读取内嵌文件失败", e)
+			return
+		}
+		a.logf("=== 仅测试上传 · %s:%s · 样本 %s，%d 字节（不认定机型） ===", conf.Host, conf.Port, slug, len(data))
+		c, e := dialTelnet(conf)
+		if e != nil {
+			a.failTask("Telnet 连接失败", e)
+			return
+		}
+		defer c.close()
+		t := c.(*telnetDevice)
+		t.transferLog = a.logf
+		t.transferProgress = func(p int) {
+			a.setProgress(p * 95 / 100)
+			a.setDetail(fmt.Sprintf("传输 %d%% · 等待字节数和 SHA256 校验", p), colBlue)
+		}
+		if e = t.transfer("/tmp/sample", data, 45*time.Second, true); e != nil {
+			a.failTask("上传测试失败", e)
+			return
+		}
+		a.setProgress(100)
+		a.setStatus("上传测试通过 · 未刷写", colGreen)
+		a.setDetail("长度及 SHA256 一致，临时文件已清理。尚未验证设备型号或刷写兼容性。", colGray)
+		traceStage("transfer: upload test PASS " + appVersion + " slug=" + slug)
+		a.logf("[UPLOAD TEST PASS] 上传测试通过，临时文件已清理。未执行安装器、加载模块或写入引导分区。")
+	})
 }
 
 func (a *App) onDetect() {

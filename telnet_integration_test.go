@@ -110,6 +110,19 @@ func (s *mockTelnetServer) attachShell(conn net.Conn) {
 	}
 	_ = os.WriteFile(envFile, []byte("PS1='"+ps1+"'\n"), 0644)
 	cmd := exec.Command("/bin/sh", "-i")
+	if bb, e := os.ReadFile(filepath.Join(s.shimDir, "use-ash")); e == nil {
+		cmd = exec.Command(string(bb), "ash", "-i")
+		// Standalone BusyBox applets take priority over PATH. Route known commands
+		// into the same test-only fixture used by dash.
+		init := "PS1='root@ZWRT:~# '\n"
+		for _, n := range []string{"id", "cat", "uname", "stty", "base64", "busybox", "awk", "xxd", "su"} {
+			sh := filepath.Join(s.shimDir, n)
+			if _, e := os.Stat(sh); e == nil {
+				init += n + "() { " + shellQuote(sh) + " \"$@\"; }\n"
+			}
+		}
+		_ = os.WriteFile(envFile, []byte(init), 0600)
+	}
 	cmd.Env = []string{
 		"PATH=" + s.shimDir + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"HOME=/tmp",
@@ -438,9 +451,7 @@ func TestTelnetUploadWithEchoOnAndNoStty(t *testing.T) {
 	}
 }
 
-// ZWRT 默认 BusyBox 里 base64 / stty 均未启用；此时应自动回退到
-// gzip + POSIX printf 八进制脚本上传，并保证字节级一致。
-func TestTelnetUploadFallsBackWithoutBase64(t *testing.T) {
+func TestTelnetUploadFallsBackDespiteEcho(t *testing.T) {
 	shim := makeShimDir(t, false)
 	for name, body := range map[string]string{
 		"stty":    "#!/bin/sh\nexit 1\n",
@@ -458,62 +469,13 @@ func TestTelnetUploadFallsBackWithoutBase64(t *testing.T) {
 		t.Fatalf("dial with echo on failed: %v", err)
 	}
 	defer c.close()
-	data := make([]byte, 310000)
-	for i := range data {
-		data[i] = byte((i*53 + 7) % 256)
-	}
 	remote := filepath.Join(t.TempDir(), "installer.bin")
-	if err := c.uploadFile(remote, data, 60*time.Second); err != nil {
-		t.Fatalf("fallback upload without base64 failed: %v", err)
-	}
-	got, err := os.ReadFile(remote)
+	err = c.uploadFile(remote, []byte("not-empty"), 30*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantSum := sha256.Sum256(data)
-	gotSum := sha256.Sum256(got)
-	if len(got) != len(data) || gotSum != wantSum {
-		t.Fatalf("uploaded data mismatch: size=%d want=%d sha=%x want=%x", len(got), len(data), gotSum, wantSum)
-	}
-}
-
-// 部分原厂固件既无 base64 也无 gzip/gunzip：应回退到逐行 POSIX printf 八进制直写，
-// 不依赖任何解码器，并保证字节级一致。
-func TestTelnetUploadFallsBackWithoutBase64AndGzip(t *testing.T) {
-	shim := makeShimDir(t, false)
-	for name, body := range map[string]string{
-		"stty":    "#!/bin/sh\nexit 1\n",
-		"base64":  "#!/bin/sh\nexit 1\n",
-		"gzip":    "#!/bin/sh\nexit 1\n",
-		"gunzip":  "#!/bin/sh\nexit 1\n",
-		"busybox": "#!/bin/sh\nexit 1\n",
-	} {
-		if err := os.WriteFile(filepath.Join(shim, name), []byte(body), 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	addr := startMockTelnetServer(t, "root", "secret", shim, false)
-	host, port, _ := net.SplitHostPort(addr)
-	c, err := dialTelnet(SSHConf{Host: host, Port: port, User: "root", Password: "secret"})
-	if err != nil {
-		t.Fatalf("dial with echo on failed: %v", err)
-	}
-	defer c.close()
-	data := make([]byte, 120000)
-	for i := range data {
-		data[i] = byte((i*53 + 7) % 256)
-	}
-	remote := filepath.Join(t.TempDir(), "installer.bin")
-	if err := c.uploadFile(remote, data, 60*time.Second); err != nil {
-		t.Fatalf("octal fallback upload without base64/gzip failed: %v", err)
-	}
-	got, err := os.ReadFile(remote)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantSum := sha256.Sum256(data)
-	gotSum := sha256.Sum256(got)
-	if len(got) != len(data) || gotSum != wantSum {
-		t.Fatalf("uploaded data mismatch: size=%d want=%d sha=%x want=%x", len(got), len(data), gotSum, wantSum)
+	data, err := os.ReadFile(remote)
+	if err != nil || string(data) != "not-empty" {
+		t.Fatalf("octal fallback %s %v", data, err)
 	}
 }

@@ -503,6 +503,18 @@ func uploadAndVerifyInstaller(c deviceClient, slug string, logf func(string, ...
 	wantHash := hex.EncodeToString(sum[:])
 	remote := remoteInstallerPath(slug)
 	logf("上传安装器：zwrt-uboot-install-%s（%d 字节）-> %s", slug, len(data), remote)
+	if t, ok := c.(*telnetDevice); ok {
+		t.transferLog = logf
+		if err := t.uploadFile(remote, data, 45*time.Second); err != nil {
+			return nil, "", err
+		}
+		// transfer() already re-read the final file using a tested SHA256 utility.
+		if _, rc, e := c.runCmd("chmod 755 "+shellQuote(remote), 10*time.Second); e != nil || rc != 0 {
+			return nil, "", fmt.Errorf("设置安装器权限失败（rc=%d）：%v", rc, e)
+		}
+		logf("远端安装器 SHA256 校验通过：%s", wantHash)
+		return data, wantHash, nil
+	}
 	if err := c.uploadFile(remote, data, 45*time.Second); err != nil {
 		return nil, "", err
 	}

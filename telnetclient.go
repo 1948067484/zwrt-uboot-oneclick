@@ -327,15 +327,27 @@ func currentUID(t *telnetDevice) (string, error) {
 		return "", err
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
+	last := ""
 	for i := len(lines) - 1; i >= 0; i-- {
 		v := strings.TrimSpace(lines[i])
 		if v == "" {
 			continue
 		}
-		if strings.Trim(v, "0123456789") != "" {
-			return "", fmt.Errorf("无法解析 UID 输出：%q", v)
+		if last == "" {
+			last = v
 		}
-		return v, nil
+		// 某些原厂固件无法关闭 tty 回显，或 /proc/self/status 的内容被一并输出；
+		// 因此优先接受独立的数字 UID，其次接受 "Uid: 0 ..." 这样的状态行，忽略其他噪声。
+		if strings.Trim(v, "0123456789") == "" {
+			return v, nil
+		}
+		fields := strings.Fields(v)
+		if len(fields) >= 2 && strings.EqualFold(fields[0], "Uid:") && strings.Trim(fields[1], "0123456789") == "" {
+			return fields[1], nil
+		}
+	}
+	if last != "" {
+		return "", fmt.Errorf("无法解析 UID 输出：%q", last)
 	}
 	return "", nil
 }
@@ -449,7 +461,8 @@ func suFailed(s string) bool {
 
 func (t *telnetDevice) setupShell() error {
 	// 关闭回显并清空提示符，便于后续命令帧稳定解析。
-	_, _, err := t.runCmd("stty -echo 2>/dev/null; export TERM=dumb; export PS1=''; export PS2=''; true", 10*time.Second)
+	// 原厂固件可能没有单独的 stty 命令，但 BusyBox 内置了 stty applet，需要兜底尝试。
+	_, _, err := t.runCmd("stty -echo 2>/dev/null || busybox stty -echo 2>/dev/null || /bin/busybox stty -echo 2>/dev/null; export TERM=dumb; export PS1=''; export PS2=''; true", 10*time.Second)
 	if err != nil {
 		t.mu.Lock()
 		tail := tailText(t.buf, 200)
@@ -588,7 +601,7 @@ func (t *telnetDevice) execFramed(cmd string, timeout time.Duration, onLine func
 	if !good {
 		return "", -1, errors.New("Telnet 命令帧解析失败")
 	}
-	out = normalizeTerminalOutput(out)
+	out = stripEchoedInput(normalizeTerminalOutput(out), sb.String())
 	if onLine != nil {
 		if out != "" {
 			for _, line := range strings.Split(out, "\n") {
@@ -597,6 +610,39 @@ func (t *telnetDevice) execFramed(cmd string, timeout time.Duration, onLine func
 		}
 	}
 	return out, code, nil
+}
+
+// stripEchoedInput 移除远程 tty 回显出来的命令输入行。
+// 原厂 Telnet 环境可能缺少 stty（或 stty -echo 不生效），命令本身会混在输出里；
+// 命令帧的标记使用转义字节生成，不会与回显的 printf 源码冲突，因此只需按整行匹配剔除。
+func stripEchoedInput(out, sent string) string {
+	echoed := make(map[string]bool)
+	for _, line := range strings.Split(sent, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line != "" {
+			echoed[line] = true
+		}
+	}
+	if len(echoed) == 0 {
+		return out
+	}
+	lines := strings.Split(out, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if echoed[line] {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if echoed[trimmed] {
+			continue
+		}
+		// 首次 setupShell 前可能带有 "# " 或 "$ " 提示符前缀。
+		if len(trimmed) > 2 && (strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "$ ")) && echoed[trimmed[2:]] {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
 }
 
 func shortCommand(cmd string) string {

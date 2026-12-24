@@ -352,3 +352,53 @@ func TestTelnetAdminWrongSuPassword(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// 部分 ZTE 原厂固件既没有独立的 stty，也没有 BusyBox 的 stty applet，tty 回显无法关闭。
+// 此场景下仍应正确识别 root 登录，不能被回显的 printf 命令帧污染 UID 输出。
+func TestTelnetRootWithEchoOnAndNoStty(t *testing.T) {
+	shim := makeShimDir(t, true)
+	for name, body := range map[string]string{"stty": "#!/bin/sh\nexit 1\n", "busybox": "#!/bin/sh\nexit 1\n"} {
+		if err := os.WriteFile(filepath.Join(shim, name), []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addr := startMockTelnetServer(t, "root", "secret", shim, false)
+	host, port, _ := net.SplitHostPort(addr)
+	c, err := dialTelnet(SSHConf{Host: host, Port: port, User: "root", Password: "secret"})
+	if err != nil {
+		t.Fatalf("dial with echo on failed: %v", err)
+	}
+	defer c.close()
+	out, code, err := c.runCmd("echo echo-on-ok", 10*time.Second)
+	if err != nil || code != 0 || strings.TrimSpace(out) != "echo-on-ok" {
+		t.Fatalf("echo-on run failed: code=%d err=%v out=%q", code, err, out)
+	}
+	det, err := detectDevice(c, func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if det.Board.Slug != "f7005mv3" {
+		t.Fatalf("stock detect got %s", det.Board.Slug)
+	}
+}
+
+// admin 登录后需要 su - 提权的原厂设备在回显无法关闭时也应成功进入 root。
+func TestTelnetAdminAutoSuWithEchoOnAndNoStty(t *testing.T) {
+	shim := makeShimDir(t, true)
+	for name, body := range map[string]string{"stty": "#!/bin/sh\nexit 1\n", "busybox": "#!/bin/sh\nexit 1\n"} {
+		if err := os.WriteFile(filepath.Join(shim, name), []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addr := startMockTelnetServer(t, "admin", "secret", shim, false)
+	host, port, _ := net.SplitHostPort(addr)
+	c, err := dialTelnet(SSHConf{Host: host, Port: port, User: "admin", Password: "secret"})
+	if err != nil {
+		t.Fatalf("admin dial with echo on failed: %v", err)
+	}
+	defer c.close()
+	out, code, err := c.runCmd("id -u", 10*time.Second)
+	if err != nil || code != 0 || strings.TrimSpace(out) != "0" {
+		t.Fatalf("expected root after su - with echo on, code=%d err=%v out=%q", code, err, out)
+	}
+}

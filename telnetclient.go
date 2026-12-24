@@ -309,16 +309,44 @@ func (t *telnetDevice) login(conf SSHConf) error {
 	return t.ensureRoot(conf)
 }
 
+// uidCheckScript 优先使用 id -u；若设备精简掉 id 命令或 -u 不受支持，
+// 则用纯 shell 内建 read 读取 /proc/self/status 的 Uid 行，避免已经是 root 却误触发 su。
+const uidCheckScript = `__zwrt_uid="$(id -u 2>/dev/null)"
+case "$__zwrt_uid" in
+  ''|*[!0-9]*)
+    while read -r __zwrt_k __zwrt_v __zwrt_rest; do
+      if [ "$__zwrt_k" = "Uid:" ]; then __zwrt_uid="$__zwrt_v"; break; fi
+    done < /proc/self/status
+    ;;
+esac
+echo "$__zwrt_uid"`
+
+func currentUID(t *telnetDevice) (string, error) {
+	out, _, err := t.runCmd(uidCheckScript, 6*time.Second)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		v := strings.TrimSpace(lines[i])
+		if v == "" {
+			continue
+		}
+		if strings.Trim(v, "0123456789") != "" {
+			return "", fmt.Errorf("无法解析 UID 输出：%q", v)
+		}
+		return v, nil
+	}
+	return "", nil
+}
+
 // ensureRoot 适用于原厂固件只开放普通账号（如 admin）的机型。
-// 登录后若当前不是 uid 0，会自动执行一次 su -；若出现密码提示则使用登录密码，
+// 登录后若当前不是 uid 0，会尝试 su - 的常见路径；若出现密码提示则使用登录密码，
 // 提权成功后重新初始化 shell，确保后续安装器命令以 root 执行。
 func (t *telnetDevice) ensureRoot(conf SSHConf) error {
-	out, code, err := t.runCmd("id -u", 6*time.Second)
-	if err == nil && code == 0 && strings.TrimSpace(out) == "0" {
+	uid, uidErr := currentUID(t)
+	if uidErr == nil && uid == "0" {
 		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("读取当前用户权限失败：%w", err)
 	}
 
 	// 当前普通用户 shell 的 PS1 已在 setupShell 中清空；给 su - 后的新登录 shell
@@ -326,8 +354,30 @@ func (t *telnetDevice) ensureRoot(conf SSHConf) error {
 	if _, _, err := t.runCmd("PS1='# '; export PS1", 5*time.Second); err != nil {
 		return fmt.Errorf("准备 su - 提权环境失败：%w", err)
 	}
+
+	candidates := []string{"su -", "/bin/su -", "/usr/bin/su -", "/sbin/su -", "/usr/sbin/su -", "busybox su -"}
+	var tried []string
+	var lastErr error
+	for _, cmd := range candidates {
+		err := t.trySu(conf, cmd)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		tried = append(tried, cmd)
+		if !strings.Contains(strings.ToLower(err.Error()), "not found") && !strings.Contains(strings.ToLower(err.Error()), "command not found") {
+			return fmt.Errorf("%s 提权失败：%w", cmd, err)
+		}
+	}
+	if uidErr != nil {
+		return fmt.Errorf("当前用户权限判定失败（%v），且未找到可用 su 命令（已尝试：%s）：%v", uidErr, strings.Join(tried, "、"), lastErr)
+	}
+	return fmt.Errorf("当前 uid=%s，未找到可用 su 命令（已尝试：%s）；请确认设备上的 su 路径", uid, strings.Join(tried, "、"))
+}
+
+func (t *telnetDevice) trySu(conf SSHConf, suCmd string) error {
 	start := t.bufLen()
-	if err := t.writeString("su -\n"); err != nil {
+	if err := t.writeString(suCmd + "\n"); err != nil {
 		return err
 	}
 	seg, ok, err := t.waitFor(start, 8*time.Second, func(b []byte) bool {
@@ -335,13 +385,13 @@ func (t *telnetDevice) ensureRoot(conf SSHConf) error {
 		return suFailed(s) || containsPasswordPrompt(s) || looksLikeShellPrompt(s)
 	})
 	if err != nil {
-		return fmt.Errorf("执行 su - 失败：%w", err)
+		return fmt.Errorf("执行 %s 失败：%w", suCmd, err)
 	}
 	if suFailed(string(seg)) {
-		return fmt.Errorf("su - 提权失败：%s", tailText(seg, 160))
+		return fmt.Errorf("%s", tailText(seg, 160))
 	}
 	if !ok {
-		return fmt.Errorf("执行 su - 后未识别到密码提示或 root shell：%s", tailText(seg, 160))
+		return fmt.Errorf("执行 %s 后未识别到密码提示或 root shell：%s", suCmd, tailText(seg, 160))
 	}
 	if containsPasswordPrompt(string(seg)) {
 		passStart := t.bufLen()
@@ -353,30 +403,33 @@ func (t *telnetDevice) ensureRoot(conf SSHConf) error {
 			return suFailed(s) || looksLikeShellPrompt(s)
 		})
 		if err != nil {
-			return fmt.Errorf("提交 su - 密码失败：%w", err)
+			return fmt.Errorf("提交 %s 密码失败：%w", suCmd, err)
 		}
 		if suFailed(string(seg)) {
-			return fmt.Errorf("su - 密码校验失败：%s", tailText(seg, 160))
+			return fmt.Errorf("密码校验失败：%s", tailText(seg, 160))
 		}
 		if !ok {
-			return fmt.Errorf("su - 密码提交后未进入 root shell：%s", tailText(seg, 160))
+			return fmt.Errorf("%s 密码提交后未进入 root shell：%s", suCmd, tailText(seg, 160))
 		}
 	}
 	if err := t.setupShell(); err != nil {
-		return fmt.Errorf("su - 提权后初始化 shell 失败：%w", err)
+		return fmt.Errorf("%s 提权后初始化 shell 失败：%w", suCmd, err)
 	}
-	out, code, err = t.runCmd("id -u", 6*time.Second)
+	uid, err := currentUID(t)
 	if err != nil {
-		return fmt.Errorf("提权后检查 uid 失败：%w", err)
+		return fmt.Errorf("%s 提权后检查 uid 失败：%w", suCmd, err)
 	}
-	if code != 0 || strings.TrimSpace(out) != "0" {
-		return fmt.Errorf("su - 后仍未获得 root 权限（id -u 输出：%q，exit=%d）", strings.TrimSpace(out), code)
+	if uid != "0" {
+		return fmt.Errorf("%s 执行后仍未获得 root 权限（uid=%q）", suCmd, uid)
 	}
 	return nil
 }
 
 func suFailed(s string) bool {
 	low := strings.ToLower(s)
+	if strings.Contains(low, "not found") {
+		return true
+	}
 	for _, needle := range []string{
 		"su: incorrect password",
 		"su: authentication failure",
@@ -386,8 +439,6 @@ func suFailed(s string) bool {
 		"su: unknown user",
 		"su: no such user",
 		"su: command not found",
-		"sh: su: not found",
-		"su: not found",
 	} {
 		if strings.Contains(low, needle) {
 			return true

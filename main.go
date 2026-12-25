@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.20"
+const appVersion = "v1.0.21"
 
 type App struct {
 	mw *walk.MainWindow
@@ -720,8 +720,8 @@ func (a *App) performFlash(c deviceClient, det *Detection, forceBoard, wantBacku
 		a.failTask("刷写命令执行异常", err)
 		return
 	}
-	if code != 0 || !strings.Contains(flashOut, "DONE! ZWRT U-Boot installed safely") {
-		a.failTask("刷写失败或回读校验未通过", fmt.Errorf("安装器返回 exit=%d，未检测到 DONE 标记", code))
+	if !installerFlashSucceeded(flashOut, code) {
+		a.failTask("刷写失败或回读校验未通过", fmt.Errorf("安装器返回 exit=%d，未检测到成功 DONE 标记", code))
 		return
 	}
 	traceStage(fmt.Sprintf("stock: flash DONE marker ok exit=%d", code))
@@ -1014,8 +1014,8 @@ func (a *App) onUninstall() {
 			a.failTask("卸载命令执行异常", err)
 			return
 		}
-		if code != 0 || !strings.Contains(out, "DONE! ZWRT U-Boot uninstalled and original bootcmd restored") {
-			a.failTask("卸载/还原失败", fmt.Errorf("安装器返回 exit=%d", code))
+		if !installerUninstallSucceeded(out, code) {
+			a.failTask("卸载/还原失败", fmt.Errorf("安装器返回 exit=%d，未检测到成功 DONE 标记", code))
 			return
 		}
 		a.setProgress(100)

@@ -57,6 +57,33 @@ func installerFlashCommand(remote string, forceBoard, forceBootzpon bool) string
 	return cmd
 }
 
+// installerFlashSucceeded 兼容两种安装器成功输出：
+// 普通分支为 "[4/4] DONE! ZWRT U-Boot installed safely (...)"；
+// 原厂 bootzpon hook 分支为 "[4/4] DONE! ZWRT U-Boot + 22B bootzpon hook + env ... installed!"，
+// 该分支不会再打印 "installed safely"，不能只匹配后一种文案。
+func installerFlashSucceeded(out string, code int) bool {
+	if code != 0 || !strings.Contains(out, "[4/4] DONE!") {
+		return false
+	}
+	if strings.Contains(out, "ZWRT U-Boot installed safely") {
+		return true
+	}
+	return strings.Contains(out, "ZWRT U-Boot + 22B bootzpon hook") &&
+		strings.Contains(out, "installed!")
+}
+
+// installerUninstallSucceeded 同样兼容普通与 bootzpon hook 两种原厂引导恢复文案。
+func installerUninstallSucceeded(out string, code int) bool {
+	if code != 0 || !strings.Contains(out, "[4/4] DONE!") {
+		return false
+	}
+	if !strings.Contains(out, "ZWRT U-Boot uninstalled and original") {
+		return false
+	}
+	return strings.Contains(out, "bootcmd restored") ||
+		strings.Contains(out, "Stage-2 bootzpon + env restored")
+}
+
 // bootIsReadOnly 仅依据安装器报告的 MTD 可写状态判断是否需要解锁。
 // --check 的结束语固定包含 "(read-only mode, 0 bytes written)"（表示只读体检），
 // 不能把其中的 "read-only" 当作分区只读；原厂固件通常 rw=YES，不需要加载 mtd-rw。

@@ -528,3 +528,41 @@ mtd13: 02b20000 00020000 "rootfs2"`,
 		t.Fatal("generic ZTE 132S without full G7615 V1 layout must not auto match")
 	}
 }
+
+func TestInstallerSuccessMarkers(t *testing.T) {
+	normalFlash := "[3/4] Full-partition read-back verification...\n" +
+		"  [OK] 100% byte-for-byte verified (1024 KiB, sha256=abc)\n\n" +
+		"[4/4] DONE! ZWRT U-Boot installed safely (recovery WebUI: http://192.168.1.1).\n"
+	hookFlash := "[3/4] Full-partition read-back verification...\n" +
+		"  [OK] 100% byte-for-byte verified (1024 KiB, sha256=abc)\n\n" +
+		"[4/4] DONE! ZWRT U-Boot + 22B bootzpon hook + env (ub_a/ub_b/o/bootdelay=3) installed!\n" +
+		"      Next reboot boots directly into ZWRT U-Boot (WebUI: http://192.168.1.1).\n"
+
+	if !installerFlashSucceeded(normalFlash, 0) {
+		t.Fatal("normal flash success output rejected")
+	}
+	if !installerFlashSucceeded(hookFlash, 0) {
+		t.Fatal("bootzpon hook flash success output rejected")
+	}
+	if installerFlashSucceeded(hookFlash, 1) {
+		t.Fatal("non-zero exit must fail")
+	}
+	if installerFlashSucceeded("[1/4] Writing...\n", 0) {
+		t.Fatal("missing DONE marker must fail")
+	}
+
+	normalUninstall := "[4/4] DONE! ZWRT U-Boot uninstalled and original bootcmd restored.\n"
+	hookUninstall := "[4/4] DONE! ZWRT U-Boot uninstalled and original Stage-2 bootzpon + env restored.\n"
+	if !installerUninstallSucceeded(normalUninstall, 0) {
+		t.Fatal("normal uninstall success output rejected")
+	}
+	if !installerUninstallSucceeded(hookUninstall, 0) {
+		t.Fatal("bootzpon hook uninstall success output rejected")
+	}
+	if installerUninstallSucceeded(hookUninstall, 1) {
+		t.Fatal("non-zero exit must fail for uninstall")
+	}
+	if installerUninstallSucceeded("[4/4] DONE! unknown output\n", 0) {
+		t.Fatal("unknown uninstall DONE text must fail")
+	}
+}

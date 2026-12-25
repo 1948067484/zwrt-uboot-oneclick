@@ -58,7 +58,7 @@ func TestHF2StockEcho(t *testing.T) {
 }
 func TestHF2ExactG7615AV5(t *testing.T) {
 	data, e := installerBytes("g7615av5")
-	if e != nil || len(data) != 925600 || fmt.Sprintf("%x", sha256.Sum256(data)) != "e95042160aa4e75872e33ef4d2a1b4aa9e266206e91eae6f54e1c1a48aa2301b" {
+	if e != nil || len(data) != 925600 || fmt.Sprintf("%x", sha256.Sum256(data)) != "988f76dfb50c9a87c8edbb142e51069570e5ccbd33df93135fb90bcc82a00670" {
 		t.Fatal("wrong installer")
 	}
 	for _, tc := range []struct {
@@ -109,7 +109,7 @@ func TestHF2ExactG7615AV5(t *testing.T) {
 			if tc.base != "" && !(strings.Contains(logs, "十六进制]，正在传输") || strings.Contains(logs, "八进制]，正在传输")) {
 				t.Fatal(logs)
 			}
-			if !strings.Contains(logs, "e9504216") {
+			if !strings.Contains(logs, "988f76df") {
 				t.Fatal(logs)
 			}
 			t.Log(logs)

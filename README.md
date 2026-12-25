@@ -4,7 +4,7 @@
 > 直接下载已编译的 Windows x64 版：https://github.com/1948067484/zwrt-uboot-oneclick/releases/latest
 
 ## 功能
-- 内嵌 `zwrt-uboot` 最新构建 `2656d4c0`（GitHub Actions Run `51511192095`）的 **全部 29 款量产机型**单文件安装器（`assets/installers/`）。
+- 内嵌 `zwrt-uboot` 最新构建 `165827ec`（GitHub Actions Run `51747037294`）的 **全部 30 款量产机型**单文件安装器（`assets/installers/`，含新增 ZTE G100）。
 - 支持 **SSH / Telnet 两个按钮切换连接**：切换时自动在 22 / 23 端口间切换；Telnet 为明文，仅建议在可信局域网使用。
 - 支持填写账号、密码，以及 **无密码登录**（勾选“无密码登录”或密码留空）；Telnet 同时兼容需要密码、空密码、以及免登录直接进入 shell 的设备。Telnet 使用普通账号（如 `admin`）登录后若当前不是 root，会自动执行 `su -` 提权（若提示密码则使用登录密码）；root 登录会直接通过 UID 判定跳过 `su`，且对无法关闭 tty 回显的原厂固件做了命令回显过滤和 BusyBox `stty` 兜底。
 - 自动读取 `/proc/device-tree/compatible`、DT model、`/tmp/sysinfo/*`、`ubus system board`、`/proc/mtd`，自动匹配机型并校验 ARM64 架构与 boot 分区大小；型号不匹配或存在歧义时拒绝刷写。识别 `DISTRIB_ID='ZWRT'` 的 ZWRT 固件（并回退读取 `/etc/os-release`），不再将 ZWRT 误判为原厂固件；`uname -m` 偶发空输出时自动重试并回退到 `/bin/uname`、BusyBox `uname`、`uname -a`；若原厂固件 `uname` 完全失效，则从 `/proc/cpuinfo`（ARM64 `CPU architecture: 8` / `AArch64`）及 `/bin/busybox` ELF 头 `e_machine` 识别架构。
@@ -38,7 +38,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go \
   boards_test.go ssh_integration_test.go telnet_integration_test.go transfer_test.go
 ```
-包含 29 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程测试。
+包含 30 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程测试。
 
 ## 免责声明与注意事项
 - 本工具会写入设备 Flash 引导分区，存在变砖风险；请仅在**你拥有或已获授权**的设备上使用，并自行承担刷机风险。
@@ -52,6 +52,6 @@ go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go \
 
 ## 第三方组件与许可
 - 本项目源代码采用 [MIT License](LICENSE)。
-- `assets/installers/` 中的单文件安装器由 [zwrt-uboot](https://github.com/1948067484/zwrt-uboot) 构建（构建标识 `2656d4c0`），其中 U-Boot 相关代码遵循其上游许可证（见 zwrt-uboot 仓库中的 `COPYING`）。
+- `assets/installers/` 中的单文件安装器由 [zwrt-uboot](https://github.com/1948067484/zwrt-uboot) 构建（构建标识 `165827ec`），其中 U-Boot 相关代码遵循其上游许可证（见 zwrt-uboot 仓库中的 `COPYING`）。
 - 内置 `assets/mtd-rw.ko` 为 GPL 内核模块（适用于 ZWRT 7.3.10 内核，解锁只读 MTD 分区用于刷写）。
 - GUI 使用 [github.com/lxn/walk](https://github.com/lxn/walk)，SSH 使用 [golang.org/x/crypto/ssh](https://pkg.go.dev/golang.org/x/crypto/ssh)。

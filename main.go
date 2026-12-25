@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.19"
+const appVersion = "v1.0.20"
 
 type App struct {
 	mw *walk.MainWindow
@@ -78,14 +78,14 @@ func main() {
 						TextColor: colBlue,
 					},
 					TextLabel{
-						Text:      "HF3  ·  29 款机型  ·  传输校验",
+						Text:      fmt.Sprintf("HF3  ·  %d 款机型  ·  传输校验", len(boards)),
 						Font:      Font{Family: "Microsoft YaHei UI", PointSize: 10},
 						TextColor: colGray,
 					},
 				},
 			},
 			TextLabel{
-				Text:      fmt.Sprintf("内嵌 zwrt-uboot %s 全部 29 款安装器；支持 SSH/Telnet、无密码登录与原厂固件强刷模式，自动校验机型与 boot 分区后刷入 Slot B → Slot A → Env。", buildCommit),
+				Text:      fmt.Sprintf("内嵌 zwrt-uboot %s 全部 %d 款安装器；支持 SSH/Telnet、无密码登录与原厂固件强刷模式，自动校验机型与 boot 分区后刷入 Slot B → Slot A → Env。", buildCommit, len(boards)),
 				TextColor: colGray,
 				MinSize:   Size{Width: 920},
 			},

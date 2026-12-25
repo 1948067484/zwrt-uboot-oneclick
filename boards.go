@@ -20,7 +20,7 @@ var boardsJSON []byte
 //go:embed assets/installers/zwrt-uboot-install-*
 var installerFS embed.FS
 
-const buildCommit = "2656d4c0"
+const buildCommit = "165827ec"
 
 type Board struct {
 	Slug           string   `json:"slug"`

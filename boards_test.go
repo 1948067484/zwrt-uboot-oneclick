@@ -365,8 +365,9 @@ func TestChooseMtdRWMatchesKernel(t *testing.T) {
 
 func TestLatestInstallerAssetsImported(t *testing.T) {
 	want := map[string]string{
-		"sg350h": "c35907865795ccf84023c6029d65d9c1e185fd57fa825afad6e9211327a0ed0e",
-		"sg651h": "9f089ad4bba61855f7772e56ebb3d3c4751ea33e81de6642b785b13cb39ee61c",
+		"sg350h": "da69ff54f9d4f8b8fffec6d580bdc9da3fd7b9d1eb3b7fe44cb9f45ba6ff7ad9",
+		"sg651h": "940a529c828f5d4d0498aee4aa7d7ff96def3e8e4fd4d95139b76875d23c3e6e",
+		"g100":   "5636cb989223c0ce1ca3c0d701b85808c487c664ac063d94cbd13c2bb0a7e99c",
 	}
 	for slug, hash := range want {
 		got, _, err := installerSHA256(slug)

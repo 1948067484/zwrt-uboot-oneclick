@@ -481,6 +481,9 @@ func detectDevice(c deviceClient, logf func(string, ...interface{})) (*Detection
 	if err := ValidateDetection(det); err != nil {
 		return nil, err
 	}
+	if err := validateInstallerSelectionForBoard(det.Board.Slug); err != nil {
+		return nil, err
+	}
 	return det, nil
 }
 
@@ -495,14 +498,14 @@ func remoteInstallerPath(slug string) string {
 }
 
 func uploadAndVerifyInstaller(c deviceClient, slug string, logf func(string, ...interface{})) ([]byte, string, error) {
-	data, err := installerBytes(slug)
+	data, err := installerBytesForSlug(slug)
 	if err != nil {
 		return nil, "", err
 	}
 	sum := sha256.Sum256(data)
 	wantHash := hex.EncodeToString(sum[:])
 	remote := remoteInstallerPath(slug)
-	logf("上传安装器：zwrt-uboot-install-%s（%d 字节）-> %s", slug, len(data), remote)
+	logf("上传安装器：%s（%d 字节）-> %s", installerSourceLabel(slug), len(data), remote)
 	if t, ok := c.(*telnetDevice); ok {
 		t.transferLog = logf
 		if err := t.uploadFile(remote, data, 45*time.Second); err != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -11,7 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.21"
+const appVersion = "v1.0.22"
 
 type App struct {
 	mw *walk.MainWindow
@@ -28,6 +29,12 @@ type App struct {
 	connHint       *walk.TextLabel
 	manualBoardCB  *walk.ComboBox
 	manualBoardIdx int
+	lastBoardSlug  string
+
+	btnLocalInstaller    *walk.PushButton
+	btnRemoteInstaller   *walk.PushButton
+	btnBuiltinInstaller  *walk.PushButton
+	installerSourceLabel *walk.TextLabel
 
 	statusLabel *walk.TextLabel
 	detailLabel *walk.TextLabel
@@ -62,8 +69,8 @@ func main() {
 	err := MainWindow{
 		AssignTo: &a.mw,
 		Title:    title,
-		MinSize:  Size{Width: 1000, Height: 700},
-		Size:     Size{Width: 1120, Height: 800},
+		MinSize:  Size{Width: 1000, Height: 760},
+		Size:     Size{Width: 1120, Height: 850},
 		Layout: VBox{
 			Margins: Margins{Left: 14, Top: 12, Right: 14, Bottom: 12},
 			Spacing: 9,
@@ -85,7 +92,7 @@ func main() {
 				},
 			},
 			TextLabel{
-				Text:      fmt.Sprintf("内嵌 zwrt-uboot %s 全部 %d 款安装器；支持 SSH/Telnet、无密码登录与原厂固件强刷模式，自动校验机型与 boot 分区后刷入 Slot B → Slot A → Env。", buildCommit, len(boards)),
+				Text:      fmt.Sprintf("内嵌 zwrt-uboot %s 全部 %d 款安装器；支持 SSH/Telnet、本地/远程安装器切换、无密码登录与原厂固件强刷模式，自动校验机型与 boot 分区后刷入 Slot B → Slot A → Env。", buildCommit, len(boards)),
 				TextColor: colGray,
 				MinSize:   Size{Width: 920},
 			},
@@ -159,6 +166,46 @@ func main() {
 					},
 				},
 			},
+			GroupBox{
+				Title:  "2. 安装器来源（默认使用内置，可临时覆盖）",
+				Layout: VBox{Spacing: 6},
+				Children: []Widget{
+					Composite{
+						Layout: HBox{MarginsZero: true, Spacing: 8},
+						Children: []Widget{
+							PushButton{
+								AssignTo:  &a.btnLocalInstaller,
+								Text:      "选择本地安装器…",
+								MinSize:   Size{Width: 145, Height: 30},
+								OnClicked: a.onChooseLocalInstaller,
+							},
+							PushButton{
+								AssignTo:  &a.btnRemoteInstaller,
+								Text:      "远程获取最新安装器",
+								MinSize:   Size{Width: 170, Height: 30},
+								OnClicked: a.onFetchRemoteInstaller,
+							},
+							PushButton{
+								AssignTo:  &a.btnBuiltinInstaller,
+								Text:      "恢复内置安装器",
+								MinSize:   Size{Width: 130, Height: 30},
+								OnClicked: a.onUseBuiltinInstaller,
+							},
+							TextLabel{
+								AssignTo:  &a.installerSourceLabel,
+								Text:      fmt.Sprintf("当前：内置 zwrt-uboot %s（%d 款机型）", buildCommit, len(boards)),
+								TextColor: colGray,
+								MinSize:   Size{Width: 420},
+							},
+						},
+					},
+					TextLabel{
+						Text:      "本地选择：选取已下载的 ARM64 单文件安装器；远程获取：按目标机型从 GitHub 最新 Release 下载并校验 SHA256SUMS，仅影响本次运行。",
+						TextColor: colGray,
+						MinSize:   Size{Width: 920},
+					},
+				},
+			},
 			Composite{
 				Layout: HBox{MarginsZero: true, Spacing: 8},
 				Children: []Widget{
@@ -201,7 +248,7 @@ func main() {
 				},
 			},
 			GroupBox{
-				Title:  "2. 设备校验与刷写状态",
+				Title:  "3. 设备校验与刷写状态",
 				Layout: VBox{Spacing: 5},
 				Children: []Widget{
 					TextLabel{
@@ -242,7 +289,7 @@ func main() {
 				},
 			},
 			GroupBox{
-				Title:         "3. 运行日志",
+				Title:         "4. 运行日志",
 				StretchFactor: 1,
 				Layout:        VBox{},
 				Children: []Widget{
@@ -272,6 +319,8 @@ func main() {
 		panic(err)
 	}
 	a.logf("ZWRT U-Boot 一键刷机工具已启动（%s），内嵌构建 %s，共加载 %d 款机型安装器。", appVersion, buildCommit, len(boards))
+	a.logf("安装器来源：内置 zwrt-uboot %s；可在“安装器来源”选择本地文件或远程获取最新 Release 安装器。", buildCommit)
+	a.updateInstallerSourceUI()
 	a.logf("特别致谢：禹城西（提供原厂上传思路）。")
 	a.logf("HF3 非官方修复版。先选择 Telnet 并点击「仅测试上传」。这个测试只用 /tmp，不执行安装器、不写分区、不重启。")
 	a.logf("Telnet 使用 admin 等普通账号登录后会自动执行 su - 提权；若 su 提示密码，将使用填写的登录密码。")
@@ -318,6 +367,137 @@ func (a *App) selectedManualBoardIndex() int {
 		return 0
 	}
 	return a.manualBoardIdx
+}
+
+func (a *App) updateInstallerSourceUI() {
+	if a.installerSourceLabel == nil {
+		return
+	}
+	sel, _, ok := getActiveInstaller()
+	if !ok {
+		_ = a.installerSourceLabel.SetText(fmt.Sprintf("当前：内置 zwrt-uboot %s（%d 款机型）", buildCommit, len(boards)))
+		return
+	}
+	shortHash := sel.SHA256
+	if len(shortHash) > 12 {
+		shortHash = shortHash[:12] + "…"
+	}
+	if sel.Kind == installerKindRemote {
+		_ = a.installerSourceLabel.SetText(fmt.Sprintf("当前：远程 %s · %s（%d 字节，%s）", sel.ReleaseTag, sel.DisplayName, sel.Size, shortHash))
+		return
+	}
+	scope := ""
+	if sel.BoardSlug != "" {
+		scope = " · 机型 " + sel.BoardSlug
+	}
+	_ = a.installerSourceLabel.SetText(fmt.Sprintf("当前：本地 %s%s（%d 字节，%s）", sel.DisplayName, scope, sel.Size, shortHash))
+}
+
+func (a *App) remoteTargetSlug() string {
+	if idx := a.selectedManualBoardIndex(); idx > 0 && idx <= len(boards) {
+		return boards[idx-1].Slug
+	}
+	return a.lastBoardSlug
+}
+
+func (a *App) onChooseLocalInstaller() {
+	if a.busy {
+		return
+	}
+	dlg := new(walk.FileDialog)
+	dlg.Title = "选择本地 ZWRT U-Boot 安装器"
+	dlg.Filter = "ZWRT U-Boot 安装器 (zwrt-uboot-install-*)|zwrt-uboot-install-*|ELF 安装器 (*.bin;*.run)|*.bin;*.run|所有文件 (*.*)|*.*"
+	dlg.FilterIndex = 1
+	accepted, err := dlg.ShowOpen(a.mw)
+	if err != nil {
+		a.showMsg("选择文件失败", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconError)
+		return
+	}
+	if !accepted || strings.TrimSpace(dlg.FilePath) == "" {
+		return
+	}
+	data, err := loadLocalInstaller(dlg.FilePath)
+	if err != nil {
+		a.showMsg("本地安装器无效", dlg.FilePath+"\n\n"+err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		return
+	}
+	sel, err := setActiveLocalInstaller(dlg.FilePath, data)
+	if err != nil {
+		a.showMsg("本地安装器无效", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		return
+	}
+	a.updateInstallerSourceUI()
+	a.logf("")
+	a.logf("已选择本地安装器：%s（%d 字节，SHA256=%s）", sel.Path, sel.Size, sel.SHA256)
+	if sel.BoardSlug != "" {
+		a.logf("安装器文件名对应机型：%s；实际刷写前仍会由安装器 --check 校验设备。", sel.BoardSlug)
+	} else {
+		a.logf("文件名未包含已知机型标识，将依赖安装器自身 --check 防误刷校验。")
+	}
+	a.setStatus("已选择本地安装器："+sel.DisplayName, colBlue)
+	a.setDetail(fmt.Sprintf("本地覆盖仅影响本次运行；SHA256=%s", sel.SHA256), colGray)
+}
+
+func (a *App) onUseBuiltinInstaller() {
+	if a.busy {
+		return
+	}
+	wasOverride := func() bool { _, _, ok := getActiveInstaller(); return ok }()
+	clearActiveInstaller()
+	a.updateInstallerSourceUI()
+	if wasOverride {
+		a.logf("")
+		a.logf("已恢复使用内置安装器（zwrt-uboot %s，共 %d 款机型）。", buildCommit, len(boards))
+	}
+	a.setStatus("已恢复内置安装器", colBlue)
+	a.setDetail(fmt.Sprintf("内置 zwrt-uboot %s，共 %d 款机型安装器。", buildCommit, len(boards)), colGray)
+}
+
+func (a *App) onFetchRemoteInstaller() {
+	if a.busy {
+		return
+	}
+	slug := a.remoteTargetSlug()
+	if slug == "" {
+		walk.MsgBox(a.mw, "请先指定目标机型", "远程获取安装器需要知道目标机型。\n\n请先点击“自动检测型号”，或在“原厂固件模式机型”下拉框选择机型后再试。", walk.MsgBoxOK|walk.MsgBoxIconInformation)
+		return
+	}
+	buildTime, err := time.Parse(time.RFC3339, embeddedCommitTime)
+	if err != nil {
+		walk.MsgBox(a.mw, "内置构建时间无效", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconError)
+		return
+	}
+	a.startTask(func() {
+		a.setStatus("正在查询 GitHub 最新 Release…", colBlue)
+		a.setDetail("目标机型："+slug, colGray)
+		a.logf("")
+		a.logf("=== 远程获取最新安装器：%s ===", slug)
+		dir, err := exeDir()
+		if err != nil {
+			a.failTask("定位程序目录失败", err)
+			return
+		}
+		cacheRoot := filepath.Join(dir, "installers")
+		res, data, err := fetchLatestRemoteInstaller(slug, cacheRoot, buildTime, latestReleaseAPIURL, nil)
+		if err != nil {
+			a.failTask("远程获取安装器失败", err)
+			return
+		}
+		if _, err := setActiveRemoteInstaller(res, data); err != nil {
+			a.failTask("启用远程安装器失败", err)
+			return
+		}
+		a.runOnUI(a.updateInstallerSourceUI)
+		a.logf("远程安装器已下载并启用：%s（%d 字节）", res.AssetName, res.Size)
+		a.logf("Release       : %s（%s）", res.ReleaseTag, res.PublishedAt.Local().Format("2006-01-02 15:04:05 MST"))
+		a.logf("远程地址      : %s", res.AssetURL)
+		a.logf("本地缓存      : %s", res.LocalPath)
+		a.logf("SHA256        : %s（已与 Release SHA256SUMS 核对）", res.SHA256)
+		a.setProgress(100)
+		a.setStatus("远程安装器已启用："+res.AssetName, colGreen)
+		a.setDetail(fmt.Sprintf("Release %s；缓存于 %s；仅影响本次运行。", res.ReleaseTag, res.LocalPath), colGray)
+		a.showMsg("远程安装器已获取", fmt.Sprintf("Release：%s\n机型：%s\n安装器：%s（%d 字节）\nSHA256：%s\n\n本地缓存：\n%s\n\nSHA256 已与 Release 的 SHA256SUMS 核对通过，已设为本次运行的安装器。", res.ReleaseTag, slug, res.AssetName, res.Size, res.SHA256, res.LocalPath), walk.MsgBoxOK|walk.MsgBoxIconInformation)
+	})
 }
 
 func (a *App) onSelectSSH() {
@@ -453,7 +633,7 @@ func (a *App) startTask(fn func()) {
 	}
 	a.busy = true
 	a.progressBar.SetValue(0)
-	btns := []*walk.PushButton{a.btnDetect, a.btnTransfer, a.btnOneClick, a.btnStockFlash, a.btnCheck, a.btnUninstall, a.btnModels, a.btnSSH, a.btnTelnet}
+	btns := []*walk.PushButton{a.btnDetect, a.btnTransfer, a.btnOneClick, a.btnStockFlash, a.btnCheck, a.btnUninstall, a.btnModels, a.btnSSH, a.btnTelnet, a.btnLocalInstaller, a.btnRemoteInstaller, a.btnBuiltinInstaller}
 	for _, b := range btns {
 		if b != nil {
 			b.SetEnabled(false)
@@ -491,6 +671,7 @@ func (a *App) failTask(title string, err error) {
 
 func (a *App) logDetection(det *Detection) {
 	p := det.Probe
+	a.runOnUI(func() { a.lastBoardSlug = det.Board.Slug })
 	a.logf("=== 设备型号自动校验 ===")
 	if len(p.Compat) > 0 {
 		a.logf("DT compatible : %s", strings.Join(p.Compat, " | "))
@@ -518,7 +699,11 @@ func (a *App) logDetection(det *Detection) {
 	} else if det.Warning != "" {
 		a.logf("提示          : %s", det.Warning)
 	}
-	a.logf("安装器        : zwrt-uboot-install-%s（%d 字节，SHA256=%s）", det.Board.Slug, det.InstallerSize, det.InstallerHash)
+	if data, e := installerBytesForSlug(det.Board.Slug); e != nil {
+		a.logf("安装器        : 不可用（%v）", e)
+	} else {
+		a.logf("安装器        : %s（%d 字节，SHA256=%s）", installerSourceLabel(det.Board.Slug), len(data), installerDigest(data))
+	}
 	if det.BlockReason != "" {
 		a.logf("刷写限制      : %s", det.BlockReason)
 	}
@@ -561,12 +746,12 @@ func (a *App) onTransfer() {
 		traceStage("transfer: upload test start " + appVersion + " slug=" + slug)
 		a.setStatus("仅测试上传 · 不执行安装器", colBlue)
 		a.setDetail("连接 Telnet，准备临时文件…", colGray)
-		data, e := installerBytes(slug)
+		data, e := installerBytesForTest(slug)
 		if e != nil {
-			a.failTask("读取内嵌文件失败", e)
+			a.failTask("读取安装器失败", e)
 			return
 		}
-		a.logf("=== 仅测试上传 · %s:%s · 样本 %s，%d 字节（不认定机型） ===", conf.Host, conf.Port, slug, len(data))
+		a.logf("=== 仅测试上传 · %s:%s · 样本 %s（%s），%d 字节（不认定机型） ===", conf.Host, conf.Port, slug, installerSourceLabel(slug), len(data))
 		c, e := dialTelnet(conf)
 		if e != nil {
 			a.failTask("Telnet 连接失败", e)
@@ -633,8 +818,8 @@ func (a *App) confirmFlash(det *Detection, forceBoard bool) bool {
 	if forceBoard {
 		extra = "\n⚠ 检测到原厂固件：将启用原厂强刷模式（--force-board），已核验 ARM64 架构、机型与 boot 分区大小。\n"
 	}
-	msg := fmt.Sprintf("检测到设备：%s\n机型标识：%s / %s\n匹配依据：%s%s\n即将使用内嵌安装器 zwrt-uboot-install-%s 执行：\n1. 上传并校验安装器 SHA256\n2. 只读体检 --check\n3. 仅在 boot 只读（ZWRT）时自动加载 mtd-rw（内置 7.3.10 模块）\n4. 刷写 Slot B → Slot A → Env，并逐字节回读校验\n5. 自动把原厂引导备份下载到电脑（如已勾选）\n\n刷机存在风险，且刷写完成后默认不会自动重启。\n确认继续一键刷入吗？",
-		det.Board.Model, det.Board.Slug, det.Board.Soc, det.MatchReason, extra, det.Board.Slug)
+	msg := fmt.Sprintf("检测到设备：%s\n机型标识：%s / %s\n匹配依据：%s%s\n即将使用 %s 执行：\n1. 上传并校验安装器 SHA256\n2. 只读体检 --check\n3. 仅在 boot 只读（ZWRT）时自动加载 mtd-rw（内置 7.3.10 模块）\n4. 刷写 Slot B → Slot A → Env，并逐字节回读校验\n5. 自动把原厂引导备份下载到电脑（如已勾选）\n\n刷机存在风险，且刷写完成后默认不会自动重启。\n确认继续一键刷入吗？",
+		det.Board.Model, det.Board.Slug, det.Board.Soc, det.MatchReason, extra, installerSourceLabel(det.Board.Slug))
 	var ret int
 	a.runOnUI(func() {
 		ret = walk.MsgBox(a.mw, "确认刷入 ZWRT U-Boot", stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion)
@@ -884,6 +1069,10 @@ func (a *App) onStockFlash() {
 			}
 		}
 		traceStage("stock: detection ok slug=" + det.Board.Slug)
+		if err := validateInstallerSelectionForBoard(det.Board.Slug); err != nil {
+			a.failTask("安装器来源与机型不匹配", err)
+			return
+		}
 		a.logDetection(det)
 		a.updateDetailSuccess(det)
 		if err := validateStockForceMode(det); err != nil {

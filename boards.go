@@ -21,6 +21,7 @@ var boardsJSON []byte
 var installerFS embed.FS
 
 const buildCommit = "165827ec"
+const embeddedCommitTime = "2026-12-25T15:23:45+08:00"
 
 type Board struct {
 	Slug           string   `json:"slug"`

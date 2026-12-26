@@ -13,6 +13,7 @@
 - 即使原厂设备缺少 `base64`、`xxd`、`awk`，也可回退到 POSIX `printf` 八进制写法完成传输；临时文件位于 `/tmp/.zwrt-*`，校验失败自动清理。
 - **原厂固件刷 U-Boot**：设备当前运行原厂固件（无 OpenWrt release）时自动启用 `--force-board` 原厂强刷模式；若只读体检报告原厂 Stage-2 含 `bootzpon=1`，刷写前会二次确认并自动附加 `--force-bootzpon` 以通过安装器 FAIL-CLOSED 门禁；也可点击“原厂固件刷 U-Boot”按钮，在下拉框手动指定机型（适用于原厂 DT compatible 为 `zte,133` 等通用值、无法自动识别的情况）。强刷模式强制要求已确认 boot/u-boot 分区并与机型 `mtd1_size` 完全一致。
 - 成功判定同时兼容普通分支与 bootzpon hook 分支的安装器输出（`DONE! ZWRT U-Boot installed safely` 与 `DONE! ZWRT U-Boot + 22B bootzpon hook + env ... installed!`），避免原厂 hook 机型已成功刷入却被误报“未检测到 DONE 标记”；卸载/还原成功判定同样兼容两种原厂引导恢复文案。
+- **安装器来源可切换**：默认使用内嵌 30 款安装器；可点击“选择本地安装器…”临时选用本地 ARM64 单文件安装器，或点击“远程获取最新安装器”按目标机型（优先使用“原厂固件模式机型”下拉框，其次上次自动检测结果）从 GitHub `1948067484/zwrt-uboot` 最新 Release 下载 `zwrt-uboot-install-<slug>`，核对 Release 的 `SHA256SUMS` 并校验 ARM64 ELF 后启用，同时缓存到 EXE 同目录 `installers/<release-tag>/`。若远程 Release 早于当前内置构建、缺少目标机型安装器或缺少校验文件，会拒绝替换并保留当前安装器；点击“恢复内置安装器”可立即还原。本地/远程覆盖仅影响本次运行。
 - 一键流程：上传安装器 → 远端 SHA256 校验 → `--check` 只读体检 → 只读时自动加载 `mtd-rw` → `--flash`（Slot B → Slot A → Env + 全分区回读校验）→ 自动下载原厂引导备份到 EXE 同目录 `backups/`。
 - 支持“仅做只读体检 (--check)”与“卸载/还原原厂引导 (--uninstall)”。
 - 仅在 `--check` 报告 boot 分区 `rw=NO`（例如 ZWRT/OpenWrt 下由 DTS 锁只读）时才加载 `mtd-rw.ko`：优先加载设备已有模块，其次读取 EXE 同目录覆盖文件，最后使用工具箱内置的 `mtd-rw.ko`（适配 ZWRT `7.3.10` 内核，校验 `uname -r` 与模块 `vermagic` 一致后才上传）。**原厂固件 boot/mtd1 本身可写，不需要解锁，也不会尝试加载 `mtd-rw.ko`。**
@@ -23,9 +24,10 @@
 1. 双击 `ZWRT-U-Boot-OneClick-Windows-x64.exe`。
 2. 选择连接方式：`● SSH（加密）` 或 `● Telnet（明文）`；端口默认 22 / 23，可手动改。
 3. 填写设备 IP（默认 `192.168.1.1`）、端口、用户名、密码；无密码设备勾选“无密码登录”。
-4. 点击“自动检测型号”确认匹配结果，或直接点击“一键刷入 U-Boot”。若 Telnet 传输出错，可先点击“仅测试上传”验证传输链路。
-5. 原厂固件（例如 DT compatible 为 `zte,133`、型号无法自动识别）请点击“原厂固件刷 U-Boot”，必要时在“原厂固件模式机型”下拉框手动指定机型；工具会校验 boot 分区大小并要求二次确认。
-6. 刷写成功后按提示重启设备；原厂引导备份保存在 EXE 同目录的 `backups/`。
+4. 如需使用新安装器，在“安装器来源”中点击“选择本地安装器…”选择本地文件，或点击“远程获取最新安装器”按目标机型从 GitHub 最新 Release 下载并校验；不需要时点击“恢复内置安装器”。
+5. 点击“自动检测型号”确认匹配结果，或直接点击“一键刷入 U-Boot”。若 Telnet 传输出错，可先点击“仅测试上传”验证传输链路。
+6. 原厂固件（例如 DT compatible 为 `zte,133`、型号无法自动识别）请点击“原厂固件刷 U-Boot”，必要时在“原厂固件模式机型”下拉框手动指定机型；工具会校验 boot 分区大小并要求二次确认。
+7. 刷写成功后按提示重启设备；原厂引导备份保存在 EXE 同目录的 `backups/`。
 
 ## 重新构建（Linux 交叉编译）
 ```bash
@@ -36,10 +38,10 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 
 ## 单元/模拟测试
 ```bash
-go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go \
-  boards_test.go ssh_integration_test.go telnet_integration_test.go transfer_test.go
+go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go installersource.go \
+  boards_test.go ssh_integration_test.go telnet_integration_test.go transfer_test.go installersource_test.go
 ```
-包含 30 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程测试。
+包含 30 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程、本地安装器格式/机型匹配校验，以及远程 Release 下载、`SHA256SUMS` 校验、拒绝旧 Release 测试。
 
 ## 免责声明与注意事项
 - 本工具会写入设备 Flash 引导分区，存在变砖风险；请仅在**你拥有或已获授权**的设备上使用，并自行承担刷机风险。

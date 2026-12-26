@@ -12,12 +12,13 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.22"
+const appVersion = "v1.0.23"
 
 type App struct {
 	mw *walk.MainWindow
 
-	connMode string
+	connMode    string
+	telnetStock bool
 
 	addrEdit       *walk.LineEdit
 	portEdit       *walk.LineEdit
@@ -159,7 +160,7 @@ func main() {
 								MinSize:               Size{Width: 420},
 							},
 							TextLabel{
-								Text:      "原厂固件无法自动识别型号时手动指定；已能自动识别时保持“自动识别”即可。",
+								Text:      "Telnet 确认为原厂固件时必须手动选择；其它情况可保持“自动识别”。",
 								TextColor: colGray,
 							},
 						},
@@ -323,6 +324,7 @@ func main() {
 	a.updateInstallerSourceUI()
 	a.logf("特别致谢：禹城西（提供原厂上传思路）。")
 	a.logf("HF3 非官方修复版。先选择 Telnet 并点击「仅测试上传」。这个测试只用 /tmp，不执行安装器、不写分区、不重启。")
+	a.logf("切换到 Telnet 时会询问是否为原厂固件；选“是”后必须手动选择“原厂固件模式机型”，并执行原厂固件刷 U-Boot。")
 	a.logf("Telnet 使用 admin 等普通账号登录后会自动执行 su - 提权；若 su 提示密码，将使用填写的登录密码。")
 	func() {
 		defer func() {
@@ -501,11 +503,46 @@ func (a *App) onFetchRemoteInstaller() {
 }
 
 func (a *App) onSelectSSH() {
+	a.telnetStock = false
 	a.selectConnMode(connModeSSH)
 }
 
 func (a *App) onSelectTelnet() {
-	a.selectConnMode(connModeTelnet)
+	if a.busy {
+		return
+	}
+	ret := 0
+	msg := "当前设备是否运行原厂固件？\n\n" +
+		"是：按原厂固件流程处理，不自动猜测机型；必须先在“原厂固件模式机型”下拉框手动选择机型，然后执行“原厂固件刷 U-Boot”。\n" +
+		"否：当前运行 ZWRT / OpenWrt 固件，继续使用“一键刷入 U-Boot”自动检测流程。\n" +
+		"取消：不切换为 Telnet。"
+	ret = walk.MsgBox(a.mw, "Telnet 连接确认：是否原厂固件？", stripNUL(msg), walk.MsgBoxYesNoCancel|walk.MsgBoxIconQuestion)
+	switch ret {
+	case walk.DlgCmdYes:
+		a.telnetStock = true
+		a.selectConnMode(connModeTelnet)
+		a.updateConnModeUI()
+		a.logf("")
+		a.logf("Telnet 连接确认：原厂固件。不会自动识别机型，请从“原厂固件模式机型”下拉框手动选择机型。")
+		idx := a.selectedManualBoardIndex()
+		if route := resolveTelnetStockRoute(a.telnetStock, idx); route == telnetStockRouteNeedManualBoard {
+			a.setStatus("原厂固件模式：请先手动选择机型", colOrange)
+			a.setDetail("在“原厂固件模式机型”下拉框选择机型后，点击“原厂固件刷 U-Boot”；此时点击“一键刷入 U-Boot”也会转原厂刷写流程，但不会自动猜测机型。", colOrange)
+			a.showMsg("请手动选择机型", "你已确认当前是原厂固件。\n\n请先在“原厂固件模式机型”下拉框手动选择与设备完全一致的机型，然后点击“原厂固件刷 U-Boot”按钮。\n\n原厂固件模式下工具不会自动猜测机型。", walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		} else {
+			b := boards[idx-1]
+			a.setStatus("原厂固件模式：已选择 "+b.Model, colBlue)
+			a.setDetail("已手动选择机型 "+b.Slug+"；点击“一键刷入 U-Boot”将执行“原厂固件刷 U-Boot”流程，也可直接点击“原厂固件刷 U-Boot”。", colGray)
+		}
+	case walk.DlgCmdNo:
+		a.telnetStock = false
+		a.selectConnMode(connModeTelnet)
+		a.updateConnModeUI()
+		a.logf("")
+		a.logf("Telnet 连接确认：非原厂固件（ZWRT / OpenWrt），继续使用自动检测流程。")
+	default:
+		a.logf("用户取消切换为 Telnet（未确认是否原厂固件）。")
+	}
 }
 
 func (a *App) selectConnMode(mode string) {
@@ -530,7 +567,11 @@ func (a *App) updateConnModeUI() {
 	if a.connMode == connModeTelnet {
 		_ = a.btnSSH.SetText("SSH（加密）")
 		_ = a.btnTelnet.SetText("● Telnet（明文）")
-		_ = a.connHint.SetText("当前：Telnet（端口 23，明文，仅限可信局域网）")
+		hint := "当前：Telnet（端口 23，明文，仅限可信局域网）"
+		if a.telnetStock {
+			hint = "当前：Telnet · 原厂固件（需手动选择机型）"
+		}
+		_ = a.connHint.SetText(hint)
 	} else {
 		_ = a.btnSSH.SetText("● SSH（加密）")
 		_ = a.btnTelnet.SetText("Telnet（明文）")
@@ -951,6 +992,22 @@ func (a *App) onOneClick() {
 	if err != nil {
 		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
 		return
+	}
+	if a.connMode == connModeTelnet && a.telnetStock {
+		idx := a.selectedManualBoardIndex()
+		switch resolveTelnetStockRoute(true, idx) {
+		case telnetStockRouteNeedManualBoard:
+			a.logf("一键刷入被拦截：Telnet 已确认原厂固件，但尚未手动选择“原厂固件模式机型”。")
+			a.setStatus("原厂固件模式：请先手动选择机型", colOrange)
+			a.setDetail("原厂固件模式不会自动猜测机型；请选择机型后点击“原厂固件刷 U-Boot”。", colOrange)
+			a.showMsg("请先手动选择机型", "你已确认当前是原厂固件，但“原厂固件模式机型”仍是“自动识别（推荐）”。\n\n请先在“原厂固件模式机型”下拉框手动选择与设备完全一致的机型，然后点击“原厂固件刷 U-Boot”按钮。\n\n原厂固件模式下工具不会自动猜测机型，也不会继续自动检测流程。", walk.MsgBoxOK|walk.MsgBoxIconWarning)
+			return
+		case telnetStockRouteStockFlash:
+			b := boards[idx-1]
+			a.logf("一键刷入转入原厂流程：已手动选择机型 %s（%s），执行“原厂固件刷 U-Boot”。", b.Model, b.Slug)
+			a.onStockFlash()
+			return
+		}
 	}
 	mode := a.connMode
 	modeName := connModeName(mode)

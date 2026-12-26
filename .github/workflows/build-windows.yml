@@ -19,7 +19,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Run portable core tests
-        run: go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go installersource.go boards_test.go installersource_test.go
+        run: go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go installersource.go telnetflow.go boards_test.go installersource_test.go telnetflow_test.go
 
   build:
     needs: test

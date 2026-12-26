@@ -5,7 +5,9 @@
 
 ## 功能
 - 内嵌 `zwrt-uboot` 最新构建 `165827ec`（GitHub Actions Run `51747037294`）的 **全部 30 款量产机型**单文件安装器（`assets/installers/`，含新增 ZTE G100）。
-- 支持 **SSH / Telnet 两个按钮切换连接**：切换时自动在 22 / 23 端口间切换；Telnet 为明文，仅建议在可信局域网使用。
+- 支持 **SSH / Telnet 两个按钮切换连接**：切换时自动在 22 / 23 端口间切换；Telnet 为明文，仅建议在可信局域网使用。切换到 Telnet 时会询问“当前设备是否运行原厂固件？”：
+  - 选择“是”：强制从“原厂固件模式机型”下拉框手动选择机型，不自动猜测；未选择时点击“一键刷入 U-Boot”会被拦截，选择机型后点击“原厂固件刷 U-Boot”或“一键刷入 U-Boot”都会执行原厂固件刷写流程。
+  - 选择“否”：按 ZWRT / OpenWrt 固件继续正常自动检测与一键刷入流程。
 - 支持填写账号、密码，以及 **无密码登录**（勾选“无密码登录”或密码留空）；Telnet 同时兼容需要密码、空密码、以及免登录直接进入 shell 的设备。Telnet 使用普通账号（如 `admin`）登录后若当前不是 root，会自动执行 `su -` 提权（若提示密码则使用登录密码）；root 登录会直接通过 UID 判定跳过 `su`，且对无法关闭 tty 回显的原厂固件做了命令回显过滤和 BusyBox `stty` 兜底。
 - 自动读取 `/proc/device-tree/compatible`、DT model、`/tmp/sysinfo/*`、`ubus system board`、`/proc/mtd`，自动匹配机型并校验 ARM64 架构与 boot 分区大小；型号不匹配或存在歧义时拒绝刷写。识别 `DISTRIB_ID='ZWRT'` 的 ZWRT 固件（并回退读取 `/etc/os-release`），不再将 ZWRT 误判为原厂固件；`uname -m` 偶发空输出时自动重试并回退到 `/bin/uname`、BusyBox `uname`、`uname -a`；若原厂固件 `uname` 完全失效，则从 `/proc/cpuinfo`（ARM64 `CPU architecture: 8` / `AArch64`）及 `/bin/busybox` ELF 头 `e_machine` 识别架构。
 - Telnet 上传安装器采用 HF3 方案：每行不超过 200 字符、每 4 行用会话随机标记与批次号确认；先以 256 字节全字节值样本自检，再依次尝试 base64、xxd、awk 十六进制和 printf 八进制，最终以远端 SHA256 校验通过后才提交正式文件，并支持「仅测试上传」只读排查。
@@ -22,7 +24,7 @@
 
 ## 使用
 1. 双击 `ZWRT-U-Boot-OneClick-Windows-x64.exe`。
-2. 选择连接方式：`● SSH（加密）` 或 `● Telnet（明文）`；端口默认 22 / 23，可手动改。
+2. 选择连接方式：`● SSH（加密）` 或 `● Telnet（明文）`；端口默认 22 / 23，可手动改。选择 Telnet 时会先询问是否为原厂固件；若选“是”，必须在“原厂固件模式机型”下拉框手动选择机型，再点击“原厂固件刷 U-Boot”（或点击“一键刷入 U-Boot”转入原厂流程）。
 3. 填写设备 IP（默认 `192.168.1.1`）、端口、用户名、密码；无密码设备勾选“无密码登录”。
 4. 如需使用新安装器，在“安装器来源”中点击“选择本地安装器…”选择本地文件，或点击“远程获取最新安装器”按目标机型从 GitHub 最新 Release 下载并校验；不需要时点击“恢复内置安装器”。
 5. 点击“自动检测型号”确认匹配结果，或直接点击“一键刷入 U-Boot”。若 Telnet 传输出错，可先点击“仅测试上传”验证传输链路。
@@ -38,10 +40,10 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 
 ## 单元/模拟测试
 ```bash
-go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go installersource.go \
-  boards_test.go ssh_integration_test.go telnet_integration_test.go transfer_test.go installersource_test.go
+go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go installersource.go telnetflow.go \
+  boards_test.go ssh_integration_test.go telnet_integration_test.go transfer_test.go installersource_test.go telnetflow_test.go
 ```
-包含 30 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程、本地安装器格式/机型匹配校验，以及远程 Release 下载、`SHA256SUMS` 校验、拒绝旧 Release 测试。
+包含 30 款最新安装器内嵌校验、内置 `mtd-rw.ko` 内核匹配校验、型号匹配歧义/大小校验、模拟 SSH 全流程、模拟 Telnet（有密码/无密码/免登录/原厂固件模式）全流程、本地安装器格式/机型匹配校验，以及远程 Release 下载、`SHA256SUMS` 校验、拒绝旧 Release、Telnet 原厂固件流程路由测试。
 
 ## 免责声明与注意事项
 - 本工具会写入设备 Flash 引导分区，存在变砖风险；请仅在**你拥有或已获授权**的设备上使用，并自行承担刷机风险。

@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: windows-latest
+  test:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -18,8 +18,18 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Run core tests
+      - name: Run core and integration tests (Unix PTY)
         run: go test boards.go device.go mtdrw.go sshclient.go telnetclient.go transfer.go installersource.go boards_test.go ssh_integration_test.go telnet_integration_test.go transfer_test.go installersource_test.go
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
 
       - name: Build Windows GUI EXE
         run: go build -trimpath -ldflags "-H=windowsgui -s -w" -o zwrt-uboot-oneclick.exe .

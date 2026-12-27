@@ -220,6 +220,13 @@ func validateInstallerSelectionForBoard(slug string) error {
 // installerBytesForSlug returns the active override when compatible, otherwise
 // the embedded installer for slug.
 func installerBytesForSlug(slug string) ([]byte, error) {
+	if slug == customBoardSlug {
+		sel, data, ok := getActiveInstaller()
+		if !ok || sel.Kind != installerKindLocal {
+			return nil, errors.New("自定义安装器模式未启用：请先选择本地 ARM64 安装器")
+		}
+		return data, nil
+	}
 	if _, ok := boardBySlug[slug]; !ok {
 		return nil, fmt.Errorf("未知机型: %s", slug)
 	}

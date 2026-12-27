@@ -12,7 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.23"
+const appVersion = "v1.0.24"
 
 type App struct {
 	mw *walk.MainWindow
@@ -36,6 +36,7 @@ type App struct {
 	btnRemoteInstaller   *walk.PushButton
 	btnBuiltinInstaller  *walk.PushButton
 	installerSourceLabel *walk.TextLabel
+	customModeCB         *walk.CheckBox
 
 	statusLabel *walk.TextLabel
 	detailLabel *walk.TextLabel
@@ -200,8 +201,12 @@ func main() {
 							},
 						},
 					},
+					CheckBox{
+						AssignTo: &a.customModeCB,
+						Text:     "自定义安装器模式（未知机型）",
+					},
 					TextLabel{
-						Text:      "本地选择：选取已下载的 ARM64 单文件安装器；远程获取：按目标机型从 GitHub 最新 Release 下载并校验 SHA256SUMS，仅影响本次运行。",
+						Text:      "本地选择：选取已下载的 ARM64 单文件安装器；远程获取：按目标机型从 GitHub 最新 Release 下载并校验 SHA256SUMS，仅影响本次运行。未知机型请选择本地安装器并勾选“自定义安装器模式”：将强制 --force-board，仍由安装器 --check 校验 boot 布局与分区后才允许刷写。",
 						TextColor: colGray,
 						MinSize:   Size{Width: 920},
 					},
@@ -321,6 +326,7 @@ func main() {
 	}
 	a.logf("ZWRT U-Boot 一键刷机工具已启动（%s），内嵌构建 %s，共加载 %d 款机型安装器。", appVersion, buildCommit, len(boards))
 	a.logf("安装器来源：内置 zwrt-uboot %s；可在“安装器来源”选择本地文件或远程获取最新 Release 安装器。", buildCommit)
+	a.logf("未知机型：先点击“选择本地安装器…”并勾选“自定义安装器模式”，工具将强制 --force-board，仍由安装器 --check 校验分区与布局。")
 	a.updateInstallerSourceUI()
 	a.logf("特别致谢：禹城西（提供原厂上传思路）。")
 	a.logf("HF3 非官方修复版。先选择 Telnet 并点击「仅测试上传」。这个测试只用 /tmp，不执行安装器、不写分区、不重启。")
@@ -369,6 +375,10 @@ func (a *App) selectedManualBoardIndex() int {
 		return 0
 	}
 	return a.manualBoardIdx
+}
+
+func (a *App) customModeEnabled() bool {
+	return a.customModeCB != nil && a.customModeCB.Checked()
 }
 
 func (a *App) updateInstallerSourceUI() {
@@ -434,7 +444,7 @@ func (a *App) onChooseLocalInstaller() {
 	if sel.BoardSlug != "" {
 		a.logf("安装器文件名对应机型：%s；实际刷写前仍会由安装器 --check 校验设备。", sel.BoardSlug)
 	} else {
-		a.logf("文件名未包含已知机型标识，将依赖安装器自身 --check 防误刷校验。")
+		a.logf("文件名未包含已知机型标识；未知机型可勾选“自定义安装器模式”，由安装器自身 --check 防误刷校验。")
 	}
 	a.setStatus("已选择本地安装器："+sel.DisplayName, colBlue)
 	a.setDetail(fmt.Sprintf("本地覆盖仅影响本次运行；SHA256=%s", sel.SHA256), colGray)
@@ -712,7 +722,9 @@ func (a *App) failTask(title string, err error) {
 
 func (a *App) logDetection(det *Detection) {
 	p := det.Probe
-	a.runOnUI(func() { a.lastBoardSlug = det.Board.Slug })
+	if !det.Custom {
+		a.runOnUI(func() { a.lastBoardSlug = det.Board.Slug })
+	}
 	a.logf("=== 设备型号自动校验 ===")
 	if len(p.Compat) > 0 {
 		a.logf("DT compatible : %s", strings.Join(p.Compat, " | "))
@@ -736,7 +748,11 @@ func (a *App) logDetection(det *Detection) {
 	a.logf("匹配结果      : %s（slug=%s，SoC=%s）", det.Board.Model, det.Board.Slug, det.Board.Soc)
 	a.logf("匹配依据      : %s", det.MatchReason)
 	if det.BootPart != "" {
-		a.logf("boot 分区     : %s，%d KiB（机型期望 %d KiB，校验一致）", det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
+		if det.Board.Mtd1Size > 0 {
+			a.logf("boot 分区     : %s，%d KiB（机型期望 %d KiB，校验一致）", det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
+		} else {
+			a.logf("boot 分区     : %s，%d KiB（自定义模式不预校验大小，由安装器 --check 校验）", det.BootPart, det.BootPartSize/1024)
+		}
 	} else if det.Warning != "" {
 		a.logf("提示          : %s", det.Warning)
 	}
@@ -748,9 +764,17 @@ func (a *App) logDetection(det *Detection) {
 	if det.BlockReason != "" {
 		a.logf("刷写限制      : %s", det.BlockReason)
 	}
+	if det.Custom {
+		a.logf("自定义模式    : 已启用 --force-board；安装器 --check 仍会审计 MTD 布局、擦除块与 boot 镜像规则。")
+	}
 }
 
 func (a *App) updateDetailSuccess(det *Detection) {
+	if det.Custom {
+		a.setStatus("未知机型 · 自定义安装器模式："+det.Board.Model, colOrange)
+		a.setDetail("未匹配内置机型；将使用本地安装器并强制 --force-board，仅由安装器只读体检 --check 校验 boot 布局与分区。", colOrange)
+		return
+	}
 	status := fmt.Sprintf("型号校验通过：%s（%s / %s）", det.Board.Model, det.Board.Slug, det.Board.Soc)
 	detail := fmt.Sprintf("匹配依据：%s；boot 分区：%s", det.MatchReason, det.BootPart)
 	if det.BootPart == "" {
@@ -826,6 +850,7 @@ func (a *App) onDetect() {
 	}
 	mode := a.connMode
 	modeName := connModeName(mode)
+	allowCustom := a.customModeEnabled()
 	a.startTask(func() {
 		a.setStatus("正在连接并自动检测设备…", colBlue)
 		a.setDetail(modeName+" 连接中…", colGray)
@@ -838,10 +863,10 @@ func (a *App) onDetect() {
 		}
 		defer c.close()
 		a.logf("%s 连接成功，读取设备信息…", modeName)
-		det, err := detectDevice(c, a.logf)
+		det, err := detectDeviceWithCustom(c, a.logf, allowCustom)
 		if err != nil {
 			if strings.Contains(err.Error(), "未匹配") || strings.Contains(err.Error(), "歧义") {
-				err = fmt.Errorf("%v\n\n若设备运行原厂固件，请在上方“原厂固件模式机型”下拉框手动指定机型，再点击“原厂固件刷 U-Boot”。", err)
+				err = fmt.Errorf("%v\n\n若设备运行原厂固件，请在上方“原厂固件模式机型”下拉框手动指定机型后点击“原厂固件刷 U-Boot”；若为未知机型，请先“选择本地安装器…”并勾选“自定义安装器模式”。", err)
 			}
 			a.failTask("设备型号自动校验失败", err)
 			return
@@ -856,14 +881,21 @@ func (a *App) onDetect() {
 
 func (a *App) confirmFlash(det *Detection, forceBoard bool) bool {
 	extra := ""
-	if forceBoard {
-		extra = "\n⚠ 检测到原厂固件：将启用原厂强刷模式（--force-board），已核验 ARM64 架构、机型与 boot 分区大小。\n"
+	title := "确认刷入 ZWRT U-Boot"
+	var msg string
+	if det.Custom {
+		title = "确认自定义安装器刷入"
+		msg = fmt.Sprintf("设备：%s\n机型标识：自定义安装器（未匹配内置支持机型）\n匹配依据：%s\n安装器：%s\n\n⚠ 这是一个未识别机型，将强制附加 --force-board（跳过 DT compatible 校验）。\n安装器仍会执行 --check 只读体检与 boot 分区/擦除块/镜像布局校验，校验不通过会停止。\n\n请务必确认该本地安装器确实对应当前设备硬件与 Flash 布局，否则可能变砖。\n\n即将执行：\n1. 上传并校验安装器 SHA256\n2. 只读体检 --check --force-board\n3. 仅在 boot 只读时自动加载 mtd-rw\n4. 刷写 Slot B → Slot A → Env，并逐字节回读校验\n5. 自动把原厂引导备份下载到电脑（如已勾选）\n\n确认继续吗？", det.Board.Model, det.MatchReason, installerSourceLabel(det.Board.Slug))
+	} else {
+		if forceBoard {
+			extra = "\n⚠ 检测到原厂固件：将启用原厂强刷模式（--force-board），已核验 ARM64 架构、机型与 boot 分区大小。\n"
+		}
+		msg = fmt.Sprintf("检测到设备：%s\n机型标识：%s / %s\n匹配依据：%s%s\n即将使用 %s 执行：\n1. 上传并校验安装器 SHA256\n2. 只读体检 --check\n3. 仅在 boot 只读（ZWRT）时自动加载 mtd-rw（内置 7.3.10 模块）\n4. 刷写 Slot B → Slot A → Env，并逐字节回读校验\n5. 自动把原厂引导备份下载到电脑（如已勾选）\n\n刷机存在风险，且刷写完成后默认不会自动重启。\n确认继续一键刷入吗？",
+			det.Board.Model, det.Board.Slug, det.Board.Soc, det.MatchReason, extra, installerSourceLabel(det.Board.Slug))
 	}
-	msg := fmt.Sprintf("检测到设备：%s\n机型标识：%s / %s\n匹配依据：%s%s\n即将使用 %s 执行：\n1. 上传并校验安装器 SHA256\n2. 只读体检 --check\n3. 仅在 boot 只读（ZWRT）时自动加载 mtd-rw（内置 7.3.10 模块）\n4. 刷写 Slot B → Slot A → Env，并逐字节回读校验\n5. 自动把原厂引导备份下载到电脑（如已勾选）\n\n刷机存在风险，且刷写完成后默认不会自动重启。\n确认继续一键刷入吗？",
-		det.Board.Model, det.Board.Slug, det.Board.Soc, det.MatchReason, extra, installerSourceLabel(det.Board.Slug))
 	var ret int
 	a.runOnUI(func() {
-		ret = walk.MsgBox(a.mw, "确认刷入 ZWRT U-Boot", stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion)
+		ret = walk.MsgBox(a.mw, title, stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion)
 	})
 	return ret == walk.DlgCmdYes
 }
@@ -994,6 +1026,11 @@ func (a *App) onOneClick() {
 		return
 	}
 	if a.connMode == connModeTelnet && a.telnetStock {
+		if a.customModeEnabled() {
+			a.logf("一键刷入：已启用自定义安装器模式，跳过手动选择机型，转入原厂固件刷 U-Boot 自定义流程。")
+			a.onStockFlash()
+			return
+		}
 		idx := a.selectedManualBoardIndex()
 		switch resolveTelnetStockRoute(true, idx) {
 		case telnetStockRouteNeedManualBoard:
@@ -1013,6 +1050,7 @@ func (a *App) onOneClick() {
 	modeName := connModeName(mode)
 	wantBackup := a.downloadBackupCB.Checked()
 	wantReboot := a.rebootCB.Checked()
+	allowCustom := a.customModeEnabled()
 
 	a.startTask(func() {
 		a.setStatus("正在连接并自动检测设备…", colBlue)
@@ -1025,7 +1063,7 @@ func (a *App) onOneClick() {
 			return
 		}
 		defer c.close()
-		det, err := detectDevice(c, a.logf)
+		det, err := detectDeviceWithCustom(c, a.logf, allowCustom)
 		if err != nil {
 			a.failTask("设备型号自动校验失败", err)
 			return
@@ -1036,13 +1074,17 @@ func (a *App) onOneClick() {
 			a.failTask("当前机型不允许一键刷入", fmt.Errorf("%s", det.BlockReason))
 			return
 		}
-		forceBoard := IsStockFirmware(det.Probe)
+		forceBoard := IsStockFirmware(det.Probe) || det.Custom
 		if forceBoard {
 			if err := validateStockForceMode(det); err != nil {
-				a.failTask("原厂固件刷写前置校验失败", err)
+				a.failTask("强刷前置校验失败", err)
 				return
 			}
-			a.logf("检测到原厂固件：自动启用原厂强刷模式（--force-board）；ARM64、机型与 boot 分区大小已校验。")
+			if det.Custom {
+				a.logf("未知机型自定义安装器模式：强制启用 --force-board；ARM64 与 boot 分区已确认，布局由安装器 --check 校验。")
+			} else {
+				a.logf("检测到原厂固件：自动启用原厂强刷模式（--force-board）；ARM64、机型与 boot 分区大小已校验。")
+			}
 		}
 		if !a.confirmFlash(det, forceBoard) {
 			a.logf("用户取消刷入。")
@@ -1067,7 +1109,8 @@ func (a *App) onStockFlash() {
 	manualIdx := a.selectedManualBoardIndex()
 	wantBackup := a.downloadBackupCB.Checked()
 	wantReboot := a.rebootCB.Checked()
-	traceStage(fmt.Sprintf("stock: conf ok mode=%s manualIdx=%d", modeName, manualIdx))
+	allowCustom := a.customModeEnabled()
+	traceStage(fmt.Sprintf("stock: conf ok mode=%s manualIdx=%d custom=%v", modeName, manualIdx, allowCustom))
 
 	a.startTask(func() {
 		traceStage("stock: goroutine started")
@@ -1102,7 +1145,18 @@ func (a *App) onStockFlash() {
 		a.logf("系统类型      : %s", SystemTypeLabel(*p))
 
 		var det *Detection
-		if manualIdx > 0 {
+		if allowCustom {
+			det, err = customDetection(p)
+			if err != nil {
+				a.failTask("自定义安装器模式不可用", err)
+				return
+			}
+			if err := ValidateDetection(det); err != nil {
+				a.failTask("设备校验失败", err)
+				return
+			}
+			a.logf("已启用自定义安装器模式：忽略内置机型匹配与下拉框选择，使用本地安装器并强制 --force-board。")
+		} else if manualIdx > 0 {
 			b := boards[manualIdx-1]
 			det = detectionForBoard(b, *p, "手动指定（原厂固件模式）")
 			if err := ValidateDetection(det); err != nil {
@@ -1117,7 +1171,7 @@ func (a *App) onStockFlash() {
 			det, err = MatchBoard(*p)
 			if err != nil {
 				traceStage("stock: auto match failed: " + err.Error())
-				a.failTask("原厂机型自动识别失败", fmt.Errorf("%v\n\n请在上方“原厂固件模式机型”下拉框手动选择正确机型后重试。", err))
+				a.failTask("原厂机型自动识别失败", fmt.Errorf("%v\n\n请在上方“原厂固件模式机型”下拉框手动选择正确机型后重试；若为未知机型，请先“选择本地安装器…”并勾选“自定义安装器模式”。", err))
 				return
 			}
 			if err := ValidateDetection(det); err != nil {
@@ -1126,14 +1180,16 @@ func (a *App) onStockFlash() {
 			}
 		}
 		traceStage("stock: detection ok slug=" + det.Board.Slug)
-		if err := validateInstallerSelectionForBoard(det.Board.Slug); err != nil {
-			a.failTask("安装器来源与机型不匹配", err)
-			return
+		if !det.Custom {
+			if err := validateInstallerSelectionForBoard(det.Board.Slug); err != nil {
+				a.failTask("安装器来源与机型不匹配", err)
+				return
+			}
 		}
 		a.logDetection(det)
 		a.updateDetailSuccess(det)
 		if err := validateStockForceMode(det); err != nil {
-			a.failTask("原厂强刷前置校验失败", err)
+			a.failTask("强刷前置校验失败", err)
 			return
 		}
 
@@ -1141,13 +1197,24 @@ func (a *App) onStockFlash() {
 		if !IsStockFirmware(*p) {
 			stockLine = "⚠ 当前系统不是原厂固件（" + SystemTypeLabel(*p) + "），仍将强制使用 --force-board 模式"
 		}
-		msg := fmt.Sprintf("确认使用原厂固件模式刷入 ZWRT U-Boot？\n\n设备：%s（%s）\n%s\n匹配依据：%s\nboot 分区：%s，%d KiB（期望 %d KiB）\n\n原厂固件的 DT compatible 通常与 ZWRT 不同，安装器会使用 --force-board；请务必确认机型与 boot 分区大小完全一致。\n\n确认继续吗？",
-			det.Board.Model, det.Board.Slug, stockLine, det.MatchReason, det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
+		var msg string
+		if det.Custom {
+			stockLine = "自定义安装器模式 → 强制 --force-board，仍由安装器 --check 校验分区与布局"
+			msg = fmt.Sprintf("确认使用自定义安装器刷入 ZWRT U-Boot？\n\n设备：%s\n%s\n匹配依据：%s\n安装器：%s\nboot 分区：%s，%d KiB（自定义模式不预校验大小）\n\n⚠ 未匹配内置支持机型，将跳过 DT compatible 校验（--force-board）。\n请务必确认该本地安装器确实对应当前设备硬件与 Flash 布局；安装器 --check 不通过会停止。\n\n确认继续吗？",
+				det.Board.Model, stockLine, det.MatchReason, installerSourceLabel(det.Board.Slug), det.BootPart, det.BootPartSize/1024)
+		} else {
+			msg = fmt.Sprintf("确认使用原厂固件模式刷入 ZWRT U-Boot？\n\n设备：%s（%s）\n%s\n匹配依据：%s\nboot 分区：%s，%d KiB（期望 %d KiB）\n\n原厂固件的 DT compatible 通常与 ZWRT 不同，安装器会使用 --force-board；请务必确认机型与 boot 分区大小完全一致。\n\n确认继续吗？",
+				det.Board.Model, det.Board.Slug, stockLine, det.MatchReason, det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
+		}
 		var ret int
 		traceStage("stock: showing confirm dialog")
 		a.runOnUI(func() {
 			traceStage("stock: confirm dialog on UI thread")
-			ret = walk.MsgBox(a.mw, "确认原厂固件刷 U-Boot", stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
+			title := "确认原厂固件刷 U-Boot"
+			if det.Custom {
+				title = "确认自定义安装器刷入"
+			}
+			ret = walk.MsgBox(a.mw, title, stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
 		})
 		traceStage(fmt.Sprintf("stock: confirm result=%d", ret))
 		if ret != walk.DlgCmdYes {
@@ -1171,6 +1238,7 @@ func (a *App) onCheckOnly() {
 	}
 	mode := a.connMode
 	modeName := connModeName(mode)
+	allowCustom := a.customModeEnabled()
 	a.startTask(func() {
 		a.setStatus("正在连接并执行只读体检…", colBlue)
 		a.logf("")
@@ -1181,20 +1249,24 @@ func (a *App) onCheckOnly() {
 			return
 		}
 		defer c.close()
-		det, err := detectDevice(c, a.logf)
+		det, err := detectDeviceWithCustom(c, a.logf, allowCustom)
 		if err != nil {
 			a.failTask("设备型号自动校验失败", err)
 			return
 		}
 		a.logDetection(det)
 		a.updateDetailSuccess(det)
-		forceBoard := IsStockFirmware(det.Probe)
+		forceBoard := IsStockFirmware(det.Probe) || det.Custom
 		if forceBoard {
 			if err := validateStockForceMode(det); err != nil {
-				a.failTask("原厂固件刷写前置校验失败", err)
+				a.failTask("强刷前置校验失败", err)
 				return
 			}
-			a.logf("检测到原厂固件：只读体检将使用 --force-board。")
+			if det.Custom {
+				a.logf("未知机型自定义安装器模式：只读体检将使用 --check --force-board。")
+			} else {
+				a.logf("检测到原厂固件：只读体检将使用 --force-board。")
+			}
 		}
 		if _, err := a.uploadAndCheck(c, det, forceBoard, a.logf); err != nil {
 			a.failTask("只读体检失败", err)
@@ -1216,6 +1288,7 @@ func (a *App) onUninstall() {
 	}
 	mode := a.connMode
 	modeName := connModeName(mode)
+	allowCustom := a.customModeEnabled()
 	a.startTask(func() {
 		a.setStatus("正在连接并检测设备…", colBlue)
 		a.logf("")
@@ -1226,7 +1299,7 @@ func (a *App) onUninstall() {
 			return
 		}
 		defer c.close()
-		det, err := detectDevice(c, a.logf)
+		det, err := detectDeviceWithCustom(c, a.logf, allowCustom)
 		if err != nil {
 			a.failTask("设备型号自动校验失败", err)
 			return
@@ -1253,7 +1326,12 @@ func (a *App) onUninstall() {
 			a.logf("提示：未能自动确认 mtd-rw 已加载，尝试继续执行卸载…")
 		}
 		remote := remoteInstallerPath(det.Board.Slug)
-		out, code, err := c.runStream(shellQuote(remote)+" --uninstall", 180*time.Second, func(line string) {
+		uninstallCmd := shellQuote(remote) + " --uninstall"
+		if det.Custom {
+			uninstallCmd += " --force-board"
+			a.logf("自定义安装器模式：卸载命令附加 --force-board。")
+		}
+		out, code, err := c.runStream(uninstallCmd, 180*time.Second, func(line string) {
 			a.logf("  %s", line)
 		})
 		if err != nil {
@@ -1277,7 +1355,7 @@ func (a *App) onModels() {
 	for i, b := range boards {
 		sb.WriteString(fmt.Sprintf("%2d. %-18s %-32s [%s]\n", i+1, b.Slug, b.Model, b.Soc))
 	}
-	sb.WriteString("\n自动校验依据：/proc/device-tree/compatible、DT model、/tmp/sysinfo/model、ubus system board、/proc/mtd。\n仅 g100s_17n3 默认不允许一键刷入（仅 TTL 纯内存测试）。")
+	sb.WriteString("\n自动校验依据：/proc/device-tree/compatible、DT model、/tmp/sysinfo/model、ubus system board、/proc/mtd。\n仅 g100s_17n3 默认不允许一键刷入（仅 TTL 纯内存测试）。\n未知机型：选择本地 ARM64 安装器并勾选“自定义安装器模式”，强制 --force-board，仍由安装器 --check 校验布局。")
 	walk.MsgBox(a.mw, "支持的 ZWRT U-Boot 机型", stripNUL(sb.String()), walk.MsgBoxOK|walk.MsgBoxIconInformation)
 }
 

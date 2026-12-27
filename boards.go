@@ -109,6 +109,7 @@ type Detection struct {
 	Warning       string
 	InstallerHash string
 	InstallerSize int
+	Custom        bool
 }
 
 // stripNUL removes NUL bytes from device output. Windows GUI text APIs reject
@@ -307,6 +308,44 @@ func MatchBoard(p DeviceProbe) (*Detection, error) {
 	}
 	win := all[0]
 	return detectionForBoard(win.b, p, strings.Join(win.why, " + ")), nil
+}
+
+const customBoardSlug = "custom"
+
+func customBoardModel(p DeviceProbe) string {
+	for _, s := range []string{p.DTModel, p.SysModel, p.UbusModel, p.SysBoardName} {
+		if s = strings.TrimSpace(stripNUL(s)); s != "" {
+			return s
+		}
+	}
+	return "未知机型"
+}
+
+// customDetection 为未匹配内置机型的设备构造“自定义安装器”检测结果。
+// 仅当用户显式勾选并选择了本地 ARM64 安装器时使用；分区布局与写入安全
+// 完全交给安装器自身的 --check --force-board 审计，工具不再按内置机型表预判。
+func customDetection(p *DeviceProbe) (*Detection, error) {
+	sel, data, ok := getActiveInstaller()
+	if !ok || sel.Kind != installerKindLocal {
+		return nil, errors.New("自定义安装器模式需要先在“安装器来源”点击“选择本地安装器…”选择本地 ARM64 安装器")
+	}
+	model := customBoardModel(*p)
+	b := Board{
+		Slug:     customBoardSlug,
+		RawModel: model,
+		Model:    model,
+		Soc:      "未知（自定义安装器）",
+	}
+	det := &Detection{
+		Board:         b,
+		Probe:         *p,
+		MatchReason:   "未匹配内置机型，显式启用自定义上传安装器（强制 --force-board）",
+		FlashAllowed:  true,
+		Custom:        true,
+		InstallerHash: sel.SHA256,
+		InstallerSize: len(data),
+	}
+	return det, nil
 }
 
 // matchStockGenericPlatform 识别原厂 G7615 V1 的通用 DT 型号 `ZTE 132S`。

@@ -470,12 +470,26 @@ func normalizeArchOutput(out string) string {
 }
 
 func detectDevice(c deviceClient, logf func(string, ...interface{})) (*Detection, error) {
+	return detectDeviceWithCustom(c, logf, false)
+}
+
+func detectDeviceWithCustom(c deviceClient, logf func(string, ...interface{}), allowCustom bool) (*Detection, error) {
 	p, err := fetchProbe(c, logf)
 	if err != nil {
 		return nil, err
 	}
 	det, err := MatchBoard(*p)
 	if err != nil {
+		if allowCustom && (strings.Contains(err.Error(), "未匹配") || strings.Contains(err.Error(), "歧义")) {
+			custom, cerr := customDetection(p)
+			if cerr != nil {
+				return nil, fmt.Errorf("%v\n\n%v", err, cerr)
+			}
+			if verr := ValidateDetection(custom); verr != nil {
+				return nil, verr
+			}
+			return custom, nil
+		}
 		return nil, err
 	}
 	if err := ValidateDetection(det); err != nil {

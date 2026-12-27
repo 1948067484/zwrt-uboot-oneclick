@@ -181,3 +181,84 @@ func TestParseChecksumForAsset(t *testing.T) {
 		t.Fatal("missing asset should error")
 	}
 }
+
+type fakeUnknownBoardClient struct{}
+
+func (fakeUnknownBoardClient) runCmd(cmd string, timeout time.Duration) (string, int, error) {
+	switch {
+	case strings.Contains(cmd, "device-tree/compatible"):
+		return "acme,unknown-board-x1\x00zte,zx279133\x00", 0, nil
+	case strings.Contains(cmd, "device-tree/model"):
+		return "ACME Unknown Board X1\x00", 0, nil
+	case strings.Contains(cmd, "/tmp/sysinfo/model"):
+		return "ACME Unknown Board X1\x00", 0, nil
+	case strings.Contains(cmd, "/tmp/sysinfo/board_name"):
+		return "acme,unknown-board-x1\x00", 0, nil
+	case strings.Contains(cmd, "/etc/openwrt_release"):
+		return "DISTRIB_ID='ZWRT'\n", 0, nil
+	case strings.Contains(cmd, "/etc/os-release"):
+		return "ID=\"zwrt\"\n", 0, nil
+	case strings.Contains(cmd, "/proc/mtd"):
+		return "dev:    size   erasesize  name\nmtd0: 00300000 00020000 \"boot\"\nmtd1: 01000000 00020000 \"ubi\"\n", 0, nil
+	case strings.Contains(cmd, "uname"):
+		return "aarch64\x00", 0, nil
+	default:
+		return "", 0, nil
+	}
+}
+
+func (fakeUnknownBoardClient) runStream(cmd string, timeout time.Duration, onLine func(string)) (string, int, error) {
+	return "", 0, nil
+}
+func (fakeUnknownBoardClient) uploadFile(remotePath string, data []byte, timeout time.Duration) error {
+	return nil
+}
+func (fakeUnknownBoardClient) downloadFile(remotePath string, timeout time.Duration) ([]byte, error) {
+	return nil, nil
+}
+func (fakeUnknownBoardClient) close() error { return nil }
+
+func TestCustomInstallerUnknownBoardMode(t *testing.T) {
+	defer clearActiveInstaller()
+	data, err := installerBytes("g7615av5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	localPath := filepath.Join(t.TempDir(), "zwrt-uboot-install-acme-board-x1")
+	if err := os.WriteFile(localPath, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	sel, err := setActiveLocalInstaller(localPath, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sel.BoardSlug != "" {
+		t.Fatalf("unknown filename should not map to a known board, got %q", sel.BoardSlug)
+	}
+	if _, err := detectDevice(fakeUnknownBoardClient{}, func(string, ...interface{}) {}); err == nil {
+		t.Fatal("unknown board must be rejected when custom mode is disabled")
+	}
+	det, err := detectDeviceWithCustom(fakeUnknownBoardClient{}, func(string, ...interface{}) {}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !det.Custom || det.Board.Slug != customBoardSlug || det.Board.Model != "ACME Unknown Board X1" {
+		t.Fatalf("unexpected custom detection: %+v", det)
+	}
+	if det.BootPart != "mtd0 (boot)" || det.BootPartSize != 3*1024*1024 || det.Board.Mtd1Size != 0 {
+		t.Fatalf("unexpected custom boot info: %+v", det)
+	}
+	if err := validateStockForceMode(det); err != nil {
+		t.Fatalf("custom detection should pass force-mode precheck: %v", err)
+	}
+	got, err := installerBytesForSlug(customBoardSlug)
+	if err != nil || len(got) != len(data) {
+		t.Fatalf("custom installer bytes err=%v size=%d", err, len(got))
+	}
+	if cmd := installerCheckCommand(remoteInstallerPath(customBoardSlug), true); !strings.Contains(cmd, "--check") || !strings.Contains(cmd, "--force-board") {
+		t.Fatalf("unexpected custom check command: %s", cmd)
+	}
+	if cmd := installerFlashCommand(remoteInstallerPath(customBoardSlug), true, false); !strings.Contains(cmd, "--flash") || !strings.Contains(cmd, "--force-board") {
+		t.Fatalf("unexpected custom flash command: %s", cmd)
+	}
+}

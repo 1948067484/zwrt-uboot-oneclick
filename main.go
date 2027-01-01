@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -8,324 +9,47 @@ import (
 	"time"
 
 	"github.com/lxn/walk"
-	. "github.com/lxn/walk/declarative"
 	"golang.org/x/crypto/ssh"
 )
 
-const appVersion = "v1.0.24"
+const appVersion = "v1.0.25"
 
 type App struct {
-	mw *walk.MainWindow
+	ui *webUI
 
 	connMode    string
 	telnetStock bool
 
-	addrEdit       *walk.LineEdit
-	portEdit       *walk.LineEdit
-	userEdit       *walk.LineEdit
-	passEdit       *walk.LineEdit
-	noPassCB       *walk.CheckBox
-	btnSSH         *walk.PushButton
-	btnTelnet      *walk.PushButton
-	connHint       *walk.TextLabel
-	manualBoardCB  *walk.ComboBox
 	manualBoardIdx int
 	lastBoardSlug  string
-
-	btnLocalInstaller    *walk.PushButton
-	btnRemoteInstaller   *walk.PushButton
-	btnBuiltinInstaller  *walk.PushButton
-	installerSourceLabel *walk.TextLabel
-	customModeCB         *walk.CheckBox
-
-	statusLabel *walk.TextLabel
-	detailLabel *walk.TextLabel
-	progressBar *walk.ProgressBar
-	logEdit     *walk.TextEdit
-
-	downloadBackupCB *walk.CheckBox
-	rebootCB         *walk.CheckBox
-
-	btnTransfer   *walk.PushButton
-	btnDetect     *walk.PushButton
-	btnOneClick   *walk.PushButton
-	btnStockFlash *walk.PushButton
-	btnCheck      *walk.PushButton
-	btnUninstall  *walk.PushButton
-	btnModels     *walk.PushButton
 
 	busy bool
 }
 
-var (
-	colGreen  = walk.RGB(20, 130, 60)
-	colRed    = walk.RGB(190, 40, 40)
-	colOrange = walk.RGB(190, 110, 20)
-	colGray   = walk.RGB(90, 100, 110)
-	colBlue   = walk.RGB(25, 85, 160)
+type uiColor string
+
+const (
+	colGreen  uiColor = "green"
+	colRed    uiColor = "red"
+	colOrange uiColor = "orange"
+	colGray   uiColor = "gray"
+	colBlue   uiColor = "blue"
 )
 
 func main() {
 	a := &App{connMode: connModeSSH}
-	title := fmt.Sprintf("ZWRT U-Boot 一键刷机工具 · Telnet HF3 修复版（%s · %s）", buildCommit, appVersion)
-	err := MainWindow{
-		AssignTo: &a.mw,
-		Title:    title,
-		MinSize:  Size{Width: 1000, Height: 760},
-		Size:     Size{Width: 1120, Height: 850},
-		Layout: VBox{
-			Margins: Margins{Left: 14, Top: 12, Right: 14, Bottom: 12},
-			Spacing: 9,
-		},
-		Children: []Widget{
-			Composite{
-				Layout: HBox{MarginsZero: true, Spacing: 8},
-				Children: []Widget{
-					TextLabel{
-						Text:      "ZWRT U-Boot 一键刷机工具",
-						Font:      Font{Family: "Microsoft YaHei UI", PointSize: 15, Bold: true},
-						TextColor: colBlue,
-					},
-					TextLabel{
-						Text:      fmt.Sprintf("HF3  ·  %d 款机型  ·  传输校验", len(boards)),
-						Font:      Font{Family: "Microsoft YaHei UI", PointSize: 10},
-						TextColor: colGray,
-					},
-				},
-			},
-			TextLabel{
-				Text:      fmt.Sprintf("内嵌 zwrt-uboot %s 全部 %d 款安装器；支持 SSH/Telnet、本地/远程安装器切换、无密码登录与原厂固件强刷模式，自动校验机型与 boot 分区后刷入 Slot B → Slot A → Env。", buildCommit, len(boards)),
-				TextColor: colGray,
-				MinSize:   Size{Width: 920},
-			},
-			GroupBox{
-				Title:  "1. 连接路由器",
-				Layout: VBox{Spacing: 6},
-				Children: []Widget{
-					Composite{
-						Layout: HBox{MarginsZero: true, Spacing: 8},
-						Children: []Widget{
-							Label{Text: "连接方式:"},
-							PushButton{
-								AssignTo:  &a.btnSSH,
-								Text:      "● SSH（加密）",
-								MinSize:   Size{Width: 130, Height: 30},
-								OnClicked: a.onSelectSSH,
-							},
-							PushButton{
-								AssignTo:  &a.btnTelnet,
-								Text:      "Telnet（明文）",
-								MinSize:   Size{Width: 130, Height: 30},
-								OnClicked: a.onSelectTelnet,
-							},
-							CheckBox{
-								AssignTo:         &a.noPassCB,
-								Text:             "无密码登录",
-								OnCheckedChanged: a.onNoPassChanged,
-							},
-							PushButton{
-								AssignTo:  &a.btnTransfer,
-								Text:      "仅测试上传",
-								MinSize:   Size{Width: 125, Height: 30},
-								OnClicked: a.onTransfer,
-							},
-							TextLabel{
-								AssignTo:  &a.connHint,
-								Text:      "当前：SSH（端口 22，加密）",
-								TextColor: colGray,
-							},
-						},
-					},
-					Composite{
-						Layout: Grid{Columns: 8, Spacing: 6, MarginsZero: true},
-						Children: []Widget{
-							Label{Text: "设备 IP:"},
-							LineEdit{AssignTo: &a.addrEdit, Text: "192.168.1.1", MinSize: Size{Width: 150}},
-							Label{Text: "端口:"},
-							LineEdit{AssignTo: &a.portEdit, Text: "22", MinSize: Size{Width: 70}},
-							Label{Text: "用户名:"},
-							LineEdit{AssignTo: &a.userEdit, Text: "root", MinSize: Size{Width: 100}},
-							Label{Text: "密码:"},
-							LineEdit{AssignTo: &a.passEdit, PasswordMode: true, MinSize: Size{Width: 150}},
-						},
-					},
-					Composite{
-						Layout: HBox{MarginsZero: true, Spacing: 8},
-						Children: []Widget{
-							Label{Text: "原厂固件模式机型:"},
-							ComboBox{
-								AssignTo:              &a.manualBoardCB,
-								Model:                 manualBoardItems(),
-								CurrentIndex:          0,
-								OnCurrentIndexChanged: a.onManualBoardChanged,
-								MinSize:               Size{Width: 420},
-							},
-							TextLabel{
-								Text:      "Telnet 确认为原厂固件时必须手动选择；其它情况可保持“自动识别”。",
-								TextColor: colGray,
-							},
-						},
-					},
-				},
-			},
-			GroupBox{
-				Title:  "2. 安装器来源（默认使用内置，可临时覆盖）",
-				Layout: VBox{Spacing: 6},
-				Children: []Widget{
-					Composite{
-						Layout: HBox{MarginsZero: true, Spacing: 8},
-						Children: []Widget{
-							PushButton{
-								AssignTo:  &a.btnLocalInstaller,
-								Text:      "选择本地安装器…",
-								MinSize:   Size{Width: 145, Height: 30},
-								OnClicked: a.onChooseLocalInstaller,
-							},
-							PushButton{
-								AssignTo:  &a.btnRemoteInstaller,
-								Text:      "远程获取最新安装器",
-								MinSize:   Size{Width: 170, Height: 30},
-								OnClicked: a.onFetchRemoteInstaller,
-							},
-							PushButton{
-								AssignTo:  &a.btnBuiltinInstaller,
-								Text:      "恢复内置安装器",
-								MinSize:   Size{Width: 130, Height: 30},
-								OnClicked: a.onUseBuiltinInstaller,
-							},
-							TextLabel{
-								AssignTo:  &a.installerSourceLabel,
-								Text:      fmt.Sprintf("当前：内置 zwrt-uboot %s（%d 款机型）", buildCommit, len(boards)),
-								TextColor: colGray,
-								MinSize:   Size{Width: 420},
-							},
-						},
-					},
-					CheckBox{
-						AssignTo: &a.customModeCB,
-						Text:     "自定义安装器模式（未知机型）",
-					},
-					TextLabel{
-						Text:      "本地选择：选取已下载的 ARM64 单文件安装器；远程获取：按目标机型从 GitHub 最新 Release 下载并校验 SHA256SUMS，仅影响本次运行。未知机型请选择本地安装器并勾选“自定义安装器模式”：将强制 --force-board，仍由安装器 --check 校验 boot 布局与分区后才允许刷写。",
-						TextColor: colGray,
-						MinSize:   Size{Width: 920},
-					},
-				},
-			},
-			Composite{
-				Layout: HBox{MarginsZero: true, Spacing: 8},
-				Children: []Widget{
-					PushButton{
-						AssignTo:  &a.btnDetect,
-						Text:      "自动检测型号",
-						MinSize:   Size{Width: 130, Height: 36},
-						OnClicked: a.onDetect,
-					},
-					PushButton{
-						AssignTo:  &a.btnOneClick,
-						Text:      "一键刷入 U-Boot",
-						MinSize:   Size{Width: 160, Height: 36},
-						OnClicked: a.onOneClick,
-					},
-					PushButton{
-						AssignTo:  &a.btnStockFlash,
-						Text:      "原厂固件刷 U-Boot",
-						MinSize:   Size{Width: 170, Height: 36},
-						OnClicked: a.onStockFlash,
-					},
-					PushButton{
-						AssignTo:  &a.btnCheck,
-						Text:      "仅做只读体检 (--check)",
-						MinSize:   Size{Width: 175, Height: 36},
-						OnClicked: a.onCheckOnly,
-					},
-					PushButton{
-						AssignTo:  &a.btnUninstall,
-						Text:      "卸载 / 还原原厂",
-						MinSize:   Size{Width: 145, Height: 36},
-						OnClicked: a.onUninstall,
-					},
-					PushButton{
-						AssignTo:  &a.btnModels,
-						Text:      "支持机型",
-						MinSize:   Size{Width: 95, Height: 36},
-						OnClicked: a.onModels,
-					},
-				},
-			},
-			GroupBox{
-				Title:  "3. 设备校验与刷写状态",
-				Layout: VBox{Spacing: 5},
-				Children: []Widget{
-					TextLabel{
-						AssignTo:  &a.statusLabel,
-						Text:      "等待连接设备…",
-						Font:      Font{Family: "Microsoft YaHei UI", PointSize: 10, Bold: true},
-						TextColor: colGray,
-					},
-					TextLabel{
-						AssignTo:  &a.detailLabel,
-						Text:      "未检测。点击“自动检测型号”或直接点击“一键刷入 U-Boot”。",
-						TextColor: colGray,
-						MinSize:   Size{Width: 920},
-					},
-					Composite{
-						Layout: HBox{MarginsZero: true, Spacing: 12},
-						Children: []Widget{
-							ProgressBar{
-								AssignTo:      &a.progressBar,
-								MinValue:      0,
-								MaxValue:      100,
-								Value:         0,
-								MinSize:       Size{Height: 18},
-								StretchFactor: 1,
-							},
-							CheckBox{
-								AssignTo: &a.downloadBackupCB,
-								Text:     "刷写后下载原厂备份到电脑",
-								Checked:  true,
-							},
-							CheckBox{
-								AssignTo: &a.rebootCB,
-								Text:     "刷写成功后自动重启",
-								Checked:  false,
-							},
-						},
-					},
-				},
-			},
-			GroupBox{
-				Title:         "4. 运行日志",
-				StretchFactor: 1,
-				Layout:        VBox{},
-				Children: []Widget{
-					TextEdit{
-						AssignTo:      &a.logEdit,
-						ReadOnly:      true,
-						VScroll:       true,
-						Font:          Font{Family: "Consolas", PointSize: 9},
-						MinSize:       Size{Height: 260},
-						StretchFactor: 1,
-					},
-				},
-			},
-			TextLabel{
-				Text:      "⚠ 刷机有风险：请保持路由器供电稳定并使用有线连接。工具不会改动原厂 Stage-1/Stage-2，且默认不自动重启设备。",
-				TextColor: colRed,
-				MinSize:   Size{Width: 920},
-			},
-			TextLabel{
-				Text:      "特别致谢：禹城西 — 提供原厂上传思路",
-				TextColor: colGray,
-				MinSize:   Size{Width: 920},
-			},
-		},
-	}.Create()
+	title := fmt.Sprintf("ZWRT U-Boot 一键刷机工具 · %s", appVersion)
+	ui, err := newWebUI(title)
 	if err != nil {
-		panic(err)
+		walk.MsgBox(nil, "无法启动界面", stripNUL(fmt.Sprintf("ZWRT U-Boot 一键刷机工具启动失败：\n\n%v\n\n本工具使用 Microsoft Edge WebView2 渲染界面。\n请安装 Microsoft Edge WebView2 Runtime 后重试。", err)), walk.MsgBoxOK|walk.MsgBoxIconError)
+		return
 	}
+	a.ui = ui
+	ui.app = a
+	defer ui.Destroy()
+	a.ui.SetInstallerSource(fmt.Sprintf("当前：内置 zwrt-uboot %s（%d 款机型）", buildCommit, len(boards)))
 	a.logf("ZWRT U-Boot 一键刷机工具已启动（%s），内嵌构建 %s，共加载 %d 款机型安装器。", appVersion, buildCommit, len(boards))
-	a.logf("安装器来源：内置 zwrt-uboot %s；可在“安装器来源”选择本地文件或远程获取最新 Release 安装器。", buildCommit)
+	a.logf("安装器来源：内置 zwrt-uboot %s；可在“刷机素材”选择本地文件或远程获取最新 Release 安装器。", buildCommit)
 	a.logf("未知机型：先点击“选择本地安装器…”并勾选“自定义安装器模式”，工具将强制 --force-board，仍由安装器 --check 校验分区与布局。")
 	a.updateInstallerSourceUI()
 	a.logf("特别致谢：禹城西（提供原厂上传思路）。")
@@ -336,11 +60,30 @@ func main() {
 		defer func() {
 			if r := recover(); r != nil {
 				path := writeCrashLog("主界面", r)
-				_ = walk.MsgBox(a.mw, "程序异常（已拦截）", stripNUL(fmt.Sprintf("主界面发生异常：%v\n\n日志：\n%s", r, path)), walk.MsgBoxOK|walk.MsgBoxIconError)
+				_ = ui
+				walk.MsgBox(nil, "程序异常（已拦截）", stripNUL(fmt.Sprintf("主界面发生异常：%v\n\n日志：\n%s", r, path)), walk.MsgBoxOK|walk.MsgBoxIconError)
 			}
 		}()
-		a.mw.Run()
+		ui.Run()
 	}()
+}
+
+func (a *App) info(title, body string) {
+	if a.ui != nil {
+		a.ui.Alert(title, body, "info")
+	}
+}
+
+func (a *App) warn(title, body string) {
+	if a.ui != nil {
+		a.ui.Alert(title, body, "warning")
+	}
+}
+
+func (a *App) errBox(title, body string) {
+	if a.ui != nil {
+		a.ui.Alert(title, body, "error")
+	}
 }
 
 func manualBoardItems() []string {
@@ -351,43 +94,26 @@ func manualBoardItems() []string {
 	return items
 }
 
-func (a *App) onManualBoardChanged() {
-	if a.manualBoardCB == nil {
-		a.manualBoardIdx = 0
-		return
-	}
-	idx := a.manualBoardCB.CurrentIndex()
+func (a *App) selectedManualBoardIndex() int {
+	idx := a.ui.ManualIdx()
 	if idx < 0 || idx > len(boards) {
 		idx = 0
 	}
 	a.manualBoardIdx = idx
-}
-
-func (a *App) selectedManualBoardIndex() int {
-	if a.manualBoardCB != nil {
-		idx := resolveManualBoardIndex(a.manualBoardCB.CurrentIndex(), a.manualBoardCB.Text())
-		if idx >= 0 {
-			a.manualBoardIdx = idx
-			return idx
-		}
-	}
-	if a.manualBoardIdx < 0 || a.manualBoardIdx > len(boards) {
-		return 0
-	}
-	return a.manualBoardIdx
+	return idx
 }
 
 func (a *App) customModeEnabled() bool {
-	return a.customModeCB != nil && a.customModeCB.Checked()
+	return a.ui != nil && a.ui.CustomMode()
 }
 
 func (a *App) updateInstallerSourceUI() {
-	if a.installerSourceLabel == nil {
+	if a.ui == nil {
 		return
 	}
 	sel, _, ok := getActiveInstaller()
 	if !ok {
-		_ = a.installerSourceLabel.SetText(fmt.Sprintf("当前：内置 zwrt-uboot %s（%d 款机型）", buildCommit, len(boards)))
+		a.ui.SetInstallerSource(fmt.Sprintf("当前：内置 zwrt-uboot %s（%d 款机型）", buildCommit, len(boards)))
 		return
 	}
 	shortHash := sel.SHA256
@@ -395,14 +121,14 @@ func (a *App) updateInstallerSourceUI() {
 		shortHash = shortHash[:12] + "…"
 	}
 	if sel.Kind == installerKindRemote {
-		_ = a.installerSourceLabel.SetText(fmt.Sprintf("当前：远程 %s · %s（%d 字节，%s）", sel.ReleaseTag, sel.DisplayName, sel.Size, shortHash))
+		a.ui.SetInstallerSource(fmt.Sprintf("当前：远程 %s · %s（%d 字节，%s）", sel.ReleaseTag, sel.DisplayName, sel.Size, shortHash))
 		return
 	}
 	scope := ""
 	if sel.BoardSlug != "" {
 		scope = " · 机型 " + sel.BoardSlug
 	}
-	_ = a.installerSourceLabel.SetText(fmt.Sprintf("当前：本地 %s%s（%d 字节，%s）", sel.DisplayName, scope, sel.Size, shortHash))
+	a.ui.SetInstallerSource(fmt.Sprintf("当前：本地 %s%s（%d 字节，%s）", sel.DisplayName, scope, sel.Size, shortHash))
 }
 
 func (a *App) remoteTargetSlug() string {
@@ -412,42 +138,38 @@ func (a *App) remoteTargetSlug() string {
 	return a.lastBoardSlug
 }
 
-func (a *App) onChooseLocalInstaller() {
+func (a *App) onLocalInstallerData(filename, b64 string) {
 	if a.busy {
 		return
 	}
-	dlg := new(walk.FileDialog)
-	dlg.Title = "选择本地 ZWRT U-Boot 安装器"
-	dlg.Filter = "ZWRT U-Boot 安装器 (zwrt-uboot-install-*)|zwrt-uboot-install-*|ELF 安装器 (*.bin;*.run)|*.bin;*.run|所有文件 (*.*)|*.*"
-	dlg.FilterIndex = 1
-	accepted, err := dlg.ShowOpen(a.mw)
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
 	if err != nil {
-		a.showMsg("选择文件失败", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconError)
+		a.warn("本地安装器无效", "读取本地安装器失败："+err.Error())
 		return
 	}
-	if !accepted || strings.TrimSpace(dlg.FilePath) == "" {
+	if len(data) == 0 {
+		a.warn("本地安装器无效", "本地安装器文件为空")
 		return
 	}
-	data, err := loadLocalInstaller(dlg.FilePath)
-	if err != nil {
-		a.showMsg("本地安装器无效", dlg.FilePath+"\n\n"+err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
-		return
+	name := strings.TrimSpace(filename)
+	if name == "" {
+		name = "zwrt-uboot-install-local"
 	}
-	sel, err := setActiveLocalInstaller(dlg.FilePath, data)
-	if err != nil {
-		a.showMsg("本地安装器无效", err.Error(), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+	if sel, err := setActiveLocalInstaller(name, data); err != nil {
+		a.warn("本地安装器无效", err.Error())
 		return
-	}
-	a.updateInstallerSourceUI()
-	a.logf("")
-	a.logf("已选择本地安装器：%s（%d 字节，SHA256=%s）", sel.Path, sel.Size, sel.SHA256)
-	if sel.BoardSlug != "" {
-		a.logf("安装器文件名对应机型：%s；实际刷写前仍会由安装器 --check 校验设备。", sel.BoardSlug)
 	} else {
-		a.logf("文件名未包含已知机型标识；未知机型可勾选“自定义安装器模式”，由安装器自身 --check 防误刷校验。")
+		a.updateInstallerSourceUI()
+		a.logf("")
+		a.logf("已选择本地安装器：%s（%d 字节，SHA256=%s）", sel.Path, sel.Size, sel.SHA256)
+		if sel.BoardSlug != "" {
+			a.logf("安装器文件名对应机型：%s；实际刷写前仍会由安装器 --check 校验设备。", sel.BoardSlug)
+		} else {
+			a.logf("文件名未包含已知机型标识；未知机型可勾选“自定义安装器模式”，由安装器自身 --check 防误刷校验。")
+		}
+		a.setStatus("已选择本地安装器："+sel.DisplayName, colBlue)
+		a.setDetail(fmt.Sprintf("本地覆盖仅影响本次运行；SHA256=%s", sel.SHA256), colGray)
 	}
-	a.setStatus("已选择本地安装器："+sel.DisplayName, colBlue)
-	a.setDetail(fmt.Sprintf("本地覆盖仅影响本次运行；SHA256=%s", sel.SHA256), colGray)
 }
 
 func (a *App) onUseBuiltinInstaller() {
@@ -471,12 +193,12 @@ func (a *App) onFetchRemoteInstaller() {
 	}
 	slug := a.remoteTargetSlug()
 	if slug == "" {
-		walk.MsgBox(a.mw, "请先指定目标机型", "远程获取安装器需要知道目标机型。\n\n请先点击“自动检测型号”，或在“原厂固件模式机型”下拉框选择机型后再试。", walk.MsgBoxOK|walk.MsgBoxIconInformation)
+		a.info("请先指定目标机型", "远程获取安装器需要知道目标机型。\n\n请先点击“自动检测型号”，或在“原厂固件模式机型”下拉框选择机型后再试。")
 		return
 	}
 	buildTime, err := time.Parse(time.RFC3339, embeddedCommitTime)
 	if err != nil {
-		walk.MsgBox(a.mw, "内置构建时间无效", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconError)
+		a.errBox("内置构建时间无效", stripNUL(err.Error()))
 		return
 	}
 	a.startTask(func() {
@@ -508,27 +230,37 @@ func (a *App) onFetchRemoteInstaller() {
 		a.setProgress(100)
 		a.setStatus("远程安装器已启用："+res.AssetName, colGreen)
 		a.setDetail(fmt.Sprintf("Release %s；缓存于 %s；仅影响本次运行。", res.ReleaseTag, res.LocalPath), colGray)
-		a.showMsg("远程安装器已获取", fmt.Sprintf("Release：%s\n机型：%s\n安装器：%s（%d 字节）\nSHA256：%s\n\n本地缓存：\n%s\n\nSHA256 已与 Release 的 SHA256SUMS 核对通过，已设为本次运行的安装器。", res.ReleaseTag, slug, res.AssetName, res.Size, res.SHA256, res.LocalPath), walk.MsgBoxOK|walk.MsgBoxIconInformation)
+		a.info("远程安装器已获取", fmt.Sprintf("Release：%s\n机型：%s\n安装器：%s（%d 字节）\nSHA256：%s\n\n本地缓存：\n%s\n\nSHA256 已与 Release 的 SHA256SUMS 核对通过，已设为本次运行的安装器。", res.ReleaseTag, slug, res.AssetName, res.Size, res.SHA256, res.LocalPath))
 	})
 }
 
 func (a *App) onSelectSSH() {
+	if a.busy {
+		return
+	}
 	a.telnetStock = false
 	a.selectConnMode(connModeSSH)
+	a.updateConnModeUI()
 }
 
 func (a *App) onSelectTelnet() {
 	if a.busy {
 		return
 	}
-	ret := 0
 	msg := "当前设备是否运行原厂固件？\n\n" +
 		"是：按原厂固件流程处理，不自动猜测机型；必须先在“原厂固件模式机型”下拉框手动选择机型，然后执行“原厂固件刷 U-Boot”。\n" +
 		"否：当前运行 ZWRT / OpenWrt 固件，继续使用“一键刷入 U-Boot”自动检测流程。\n" +
 		"取消：不切换为 Telnet。"
-	ret = walk.MsgBox(a.mw, "Telnet 连接确认：是否原厂固件？", stripNUL(msg), walk.MsgBoxYesNoCancel|walk.MsgBoxIconQuestion)
-	switch ret {
-	case walk.DlgCmdYes:
+	choice := ""
+	if a.ui != nil {
+		choice = a.ui.Dialog("Telnet 连接确认：是否原厂固件？", stripNUL(msg), "question", []uiButton{
+			{ID: "cancel", Label: "取消"},
+			{ID: "no", Label: "否，ZWRT / OpenWrt"},
+			{ID: "yes", Label: "是，原厂固件", Primary: true},
+		})
+	}
+	switch choice {
+	case "yes":
 		a.telnetStock = true
 		a.selectConnMode(connModeTelnet)
 		a.updateConnModeUI()
@@ -538,13 +270,13 @@ func (a *App) onSelectTelnet() {
 		if route := resolveTelnetStockRoute(a.telnetStock, idx); route == telnetStockRouteNeedManualBoard {
 			a.setStatus("原厂固件模式：请先手动选择机型", colOrange)
 			a.setDetail("在“原厂固件模式机型”下拉框选择机型后，点击“原厂固件刷 U-Boot”；此时点击“一键刷入 U-Boot”也会转原厂刷写流程，但不会自动猜测机型。", colOrange)
-			a.showMsg("请手动选择机型", "你已确认当前是原厂固件。\n\n请先在“原厂固件模式机型”下拉框手动选择与设备完全一致的机型，然后点击“原厂固件刷 U-Boot”按钮。\n\n原厂固件模式下工具不会自动猜测机型。", walk.MsgBoxOK|walk.MsgBoxIconWarning)
+			a.warn("请手动选择机型", "你已确认当前是原厂固件。\n\n请先在“原厂固件模式机型”下拉框手动选择与设备完全一致的机型，然后点击“原厂固件刷 U-Boot”按钮。\n\n原厂固件模式下工具不会自动猜测机型。")
 		} else {
 			b := boards[idx-1]
 			a.setStatus("原厂固件模式：已选择 "+b.Model, colBlue)
 			a.setDetail("已手动选择机型 "+b.Slug+"；点击“一键刷入 U-Boot”将执行“原厂固件刷 U-Boot”流程，也可直接点击“原厂固件刷 U-Boot”。", colGray)
 		}
-	case walk.DlgCmdNo:
+	case "no":
 		a.telnetStock = false
 		a.selectConnMode(connModeTelnet)
 		a.updateConnModeUI()
@@ -559,14 +291,14 @@ func (a *App) selectConnMode(mode string) {
 	if a.busy || a.connMode == mode {
 		return
 	}
-	port := strings.TrimSpace(a.portEdit.Text())
+	port := strings.TrimSpace(a.ui.Port())
 	if mode == connModeTelnet {
 		if port == "" || port == "22" {
-			_ = a.portEdit.SetText("23")
+			a.ui.SetPort("23")
 		}
 	} else {
 		if port == "" || port == "23" {
-			_ = a.portEdit.SetText("22")
+			a.ui.SetPort("22")
 		}
 	}
 	a.connMode = mode
@@ -574,94 +306,73 @@ func (a *App) selectConnMode(mode string) {
 }
 
 func (a *App) updateConnModeUI() {
+	hint := "当前：SSH（端口 22，加密）"
 	if a.connMode == connModeTelnet {
-		_ = a.btnSSH.SetText("SSH（加密）")
-		_ = a.btnTelnet.SetText("● Telnet（明文）")
-		hint := "当前：Telnet（端口 23，明文，仅限可信局域网）"
+		hint = "当前：Telnet（端口 23，明文，仅限可信局域网）"
 		if a.telnetStock {
 			hint = "当前：Telnet · 原厂固件（需手动选择机型）"
 		}
-		_ = a.connHint.SetText(hint)
-	} else {
-		_ = a.btnSSH.SetText("● SSH（加密）")
-		_ = a.btnTelnet.SetText("Telnet（明文）")
-		_ = a.connHint.SetText("当前：SSH（端口 22，加密）")
+	}
+	if a.ui != nil {
+		a.ui.SetConn(a.connMode, a.telnetStock, hint)
 	}
 }
 
 func (a *App) onNoPassChanged() {
-	if a.noPassCB.Checked() {
-		_ = a.passEdit.SetText("")
-		_ = a.passEdit.SetReadOnly(true)
+	if a.ui == nil {
+		return
+	}
+	if a.ui.NoPass() {
+		a.ui.SetPass("")
+		a.ui.SetPassReadOnly(true)
 	} else {
-		_ = a.passEdit.SetReadOnly(false)
+		a.ui.SetPassReadOnly(false)
 	}
 }
 
 func (a *App) logf(format string, args ...interface{}) {
 	line := stripNUL(fmt.Sprintf(format, args...))
-	if a.mw == nil || a.logEdit == nil {
+	if a.ui == nil {
 		return
 	}
-	a.mw.Synchronize(func() {
-		a.logEdit.AppendText(stripNUL(line) + "\r\n")
-	})
+	a.ui.Log(line)
 }
 
-func (a *App) setStatus(text string, col walk.Color) {
-	text = stripNUL(text)
-	a.mw.Synchronize(func() {
-		_ = a.statusLabel.SetText(stripNUL(text))
-		a.statusLabel.SetTextColor(col)
-	})
+func (a *App) setStatus(text string, col uiColor) {
+	if a.ui == nil {
+		return
+	}
+	a.ui.SetStatus(stripNUL(text), string(col))
 }
 
-func (a *App) setDetail(text string, col walk.Color) {
-	text = stripNUL(text)
-	a.mw.Synchronize(func() {
-		_ = a.detailLabel.SetText(stripNUL(text))
-		a.detailLabel.SetTextColor(col)
-	})
+func (a *App) setDetail(text string, col uiColor) {
+	if a.ui == nil {
+		return
+	}
+	a.ui.SetDetail(stripNUL(text), string(col))
 }
 
 func (a *App) setProgress(v int) {
-	if v < 0 {
-		v = 0
+	if a.ui == nil {
+		return
 	}
-	if v > 100 {
-		v = 100
-	}
-	a.mw.Synchronize(func() {
-		a.progressBar.SetValue(v)
-	})
+	a.ui.SetProgress(v)
 }
 
 func (a *App) runOnUI(fn func()) {
-	done := make(chan struct{})
-	a.mw.Synchronize(func() {
-		fn()
-		close(done)
-	})
-	<-done
-}
-
-func (a *App) showMsg(title, body string, style walk.MsgBoxStyle) {
-	title = stripNUL(title)
-	body = stripNUL(body)
-	a.runOnUI(func() {
-		walk.MsgBox(a.mw, stripNUL(title), stripNUL(body), style)
-	})
+	// 新界面所有状态更新都经过 webUI 内部互斥锁，可直接在任务协程中执行。
+	fn()
 }
 
 func (a *App) readConf() (SSHConf, error) {
 	pass := ""
-	if a.noPassCB == nil || !a.noPassCB.Checked() {
-		pass = a.passEdit.Text()
+	if !a.ui.NoPass() {
+		pass = a.ui.Pass()
 	}
 	conf := SSHConf{
-		Host:     strings.TrimSpace(a.addrEdit.Text()),
-		Port:     strings.TrimSpace(a.portEdit.Text()),
-		User:     strings.TrimSpace(a.userEdit.Text()),
+		Host:     strings.TrimSpace(a.ui.Addr()),
+		Port:     strings.TrimSpace(a.ui.Port()),
+		User:     strings.TrimSpace(a.ui.User()),
 		Password: pass,
 	}
 	modeName := connModeName(a.connMode)
@@ -683,12 +394,9 @@ func (a *App) startTask(fn func()) {
 		return
 	}
 	a.busy = true
-	a.progressBar.SetValue(0)
-	btns := []*walk.PushButton{a.btnDetect, a.btnTransfer, a.btnOneClick, a.btnStockFlash, a.btnCheck, a.btnUninstall, a.btnModels, a.btnSSH, a.btnTelnet, a.btnLocalInstaller, a.btnRemoteInstaller, a.btnBuiltinInstaller}
-	for _, b := range btns {
-		if b != nil {
-			b.SetEnabled(false)
-		}
+	a.setProgress(0)
+	if a.ui != nil {
+		a.ui.SetBusy(true)
 	}
 	go func() {
 		defer func() {
@@ -697,16 +405,12 @@ func (a *App) startTask(fn func()) {
 				a.logf("[严重错误] 后台任务异常（已拦截）：%v；日志：%s", r, path)
 				a.setStatus("后台任务异常（已拦截）", colRed)
 				a.setDetail(fmt.Sprintf("错误：%v；日志：%s", r, path), colRed)
-				a.showMsg("程序异常（已拦截）", fmt.Sprintf("后台任务发生异常，程序未退出。\n\n错误：%v\n\n日志：\n%s\n\n请把该日志发给助手继续定位。", r, path), walk.MsgBoxOK|walk.MsgBoxIconError)
+				a.errBox("程序异常（已拦截）", fmt.Sprintf("后台任务发生异常，程序未退出。\n\n错误：%v\n\n日志：\n%s\n\n请把该日志发给助手继续定位。", r, path))
 			}
-			a.mw.Synchronize(func() {
-				a.busy = false
-				for _, b := range btns {
-					if b != nil {
-						b.SetEnabled(true)
-					}
-				}
-			})
+			a.busy = false
+			if a.ui != nil {
+				a.ui.SetBusy(false)
+			}
 		}()
 		fn()
 	}()
@@ -717,7 +421,7 @@ func (a *App) failTask(title string, err error) {
 	a.logf("[失败] %s：%v", title, err)
 	a.setStatus("失败："+title, colRed)
 	a.setDetail(fmt.Sprintf("%v", err), colRed)
-	a.showMsg("操作失败", title+"\n\n"+err.Error(), walk.MsgBoxOK|walk.MsgBoxIconError)
+	a.errBox("操作失败", title+"\n\n"+err.Error())
 }
 
 func (a *App) logDetection(det *Detection) {
@@ -795,12 +499,12 @@ func (a *App) updateDetailSuccess(det *Detection) {
 func (a *App) onTransfer() {
 	defer a.recoverUI("仅测试上传")
 	if a.connMode != connModeTelnet {
-		walk.MsgBox(a.mw, "仅测试上传", "请先选择 Telnet。此测试只验证 Telnet 传输。", walk.MsgBoxOK|walk.MsgBoxIconInformation)
+		a.info("仅测试上传", "请先选择 Telnet。此测试只验证 Telnet 传输。")
 		return
 	}
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		a.warn("输入有误", stripNUL(err.Error()))
 		return
 	}
 	slug := "g7615av5"
@@ -845,7 +549,7 @@ func (a *App) onDetect() {
 	defer a.recoverUI("自动检测型号")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		a.warn("输入有误", stripNUL(err.Error()))
 		return
 	}
 	mode := a.connMode
@@ -893,11 +597,7 @@ func (a *App) confirmFlash(det *Detection, forceBoard bool) bool {
 		msg = fmt.Sprintf("检测到设备：%s\n机型标识：%s / %s\n匹配依据：%s%s\n即将使用 %s 执行：\n1. 上传并校验安装器 SHA256\n2. 只读体检 --check\n3. 仅在 boot 只读（ZWRT）时自动加载 mtd-rw（内置 7.3.10 模块）\n4. 刷写 Slot B → Slot A → Env，并逐字节回读校验\n5. 自动把原厂引导备份下载到电脑（如已勾选）\n\n刷机存在风险，且刷写完成后默认不会自动重启。\n确认继续一键刷入吗？",
 			det.Board.Model, det.Board.Slug, det.Board.Soc, det.MatchReason, extra, installerSourceLabel(det.Board.Slug))
 	}
-	var ret int
-	a.runOnUI(func() {
-		ret = walk.MsgBox(a.mw, title, stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion)
-	})
-	return ret == walk.DlgCmdYes
+	return a.ui.Confirm(title, stripNUL(msg), det.Custom || forceBoard)
 }
 
 func (a *App) uploadAndCheck(c deviceClient, det *Detection, forceBoard bool, logf func(string, ...interface{})) (string, error) {
@@ -954,12 +654,9 @@ func (a *App) performFlash(c deviceClient, det *Detection, forceBoard, wantBacku
 	if forceBootzpon {
 		traceStage("stock: bootzpon gate detected, requesting --force-bootzpon confirmation")
 		msg := fmt.Sprintf("检测到原厂 Stage-2 包含 bootzpon（安装器默认 FAIL-CLOSED 拒绝刷写）。\n\n设备：%s（%s）\n安装器将附加 --force-bootzpon 继续刷写。\n\n这表示原厂 bootcmd 可能在进入新 U-Boot 前被 bootzpon 拦截；仅当你已确认当前设备型号、分区布局与备份无误后再继续。\n\n确认继续刷写吗？", det.Board.Model, det.Board.Slug)
-		var ret int
-		a.runOnUI(func() {
-			ret = walk.MsgBox(a.mw, "确认 --force-bootzpon", stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
-		})
-		traceStage(fmt.Sprintf("stock: bootzpon confirm result=%d", ret))
-		if ret != walk.DlgCmdYes {
+		ok := a.ui.Confirm("确认 --force-bootzpon", stripNUL(msg), true)
+		traceStage(fmt.Sprintf("stock: bootzpon confirm result=%v", ok))
+		if !ok {
 			a.logf("用户取消：原厂 Stage-2 含 bootzpon，未执行写入。")
 			a.setStatus("已取消刷写（bootzpon 门禁）", colOrange)
 			a.setDetail("未对设备做任何修改。", colGray)
@@ -1015,14 +712,14 @@ func (a *App) performFlash(c deviceClient, det *Detection, forceBoard, wantBacku
 	traceStage(fmt.Sprintf("stock: performFlash SUCCESS slug=%s backup=%q reboot=%v", det.Board.Slug, backupLocal, wantReboot))
 	a.setStatus("刷写成功："+det.Board.Model, colGreen)
 	a.setDetail("ZWRT U-Boot 安装完成，Slot B / Slot A / Env 与全分区回读校验均通过。", colGreen)
-	a.showMsg("刷写成功", msg, walk.MsgBoxOK|walk.MsgBoxIconInformation)
+	a.info("刷写成功", msg)
 }
 
 func (a *App) onOneClick() {
 	defer a.recoverUI("一键刷入 U-Boot")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		a.warn("输入有误", stripNUL(err.Error()))
 		return
 	}
 	if a.connMode == connModeTelnet && a.telnetStock {
@@ -1037,7 +734,7 @@ func (a *App) onOneClick() {
 			a.logf("一键刷入被拦截：Telnet 已确认原厂固件，但尚未手动选择“原厂固件模式机型”。")
 			a.setStatus("原厂固件模式：请先手动选择机型", colOrange)
 			a.setDetail("原厂固件模式不会自动猜测机型；请选择机型后点击“原厂固件刷 U-Boot”。", colOrange)
-			a.showMsg("请先手动选择机型", "你已确认当前是原厂固件，但“原厂固件模式机型”仍是“自动识别（推荐）”。\n\n请先在“原厂固件模式机型”下拉框手动选择与设备完全一致的机型，然后点击“原厂固件刷 U-Boot”按钮。\n\n原厂固件模式下工具不会自动猜测机型，也不会继续自动检测流程。", walk.MsgBoxOK|walk.MsgBoxIconWarning)
+			a.warn("请先手动选择机型", "你已确认当前是原厂固件，但“原厂固件模式机型”仍是“自动识别（推荐）”。\n\n请先在“原厂固件模式机型”下拉框手动选择与设备完全一致的机型，然后点击“原厂固件刷 U-Boot”按钮。\n\n原厂固件模式下工具不会自动猜测机型，也不会继续自动检测流程。")
 			return
 		case telnetStockRouteStockFlash:
 			b := boards[idx-1]
@@ -1048,8 +745,8 @@ func (a *App) onOneClick() {
 	}
 	mode := a.connMode
 	modeName := connModeName(mode)
-	wantBackup := a.downloadBackupCB.Checked()
-	wantReboot := a.rebootCB.Checked()
+	wantBackup := a.ui.DownloadBackup()
+	wantReboot := a.ui.Reboot()
 	allowCustom := a.customModeEnabled()
 
 	a.startTask(func() {
@@ -1101,14 +798,14 @@ func (a *App) onStockFlash() {
 	defer a.recoverUI("原厂固件刷 U-Boot")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		a.warn("输入有误", stripNUL(err.Error()))
 		return
 	}
 	mode := a.connMode
 	modeName := connModeName(mode)
 	manualIdx := a.selectedManualBoardIndex()
-	wantBackup := a.downloadBackupCB.Checked()
-	wantReboot := a.rebootCB.Checked()
+	wantBackup := a.ui.DownloadBackup()
+	wantReboot := a.ui.Reboot()
 	allowCustom := a.customModeEnabled()
 	traceStage(fmt.Sprintf("stock: conf ok mode=%s manualIdx=%d custom=%v", modeName, manualIdx, allowCustom))
 
@@ -1206,18 +903,14 @@ func (a *App) onStockFlash() {
 			msg = fmt.Sprintf("确认使用原厂固件模式刷入 ZWRT U-Boot？\n\n设备：%s（%s）\n%s\n匹配依据：%s\nboot 分区：%s，%d KiB（期望 %d KiB）\n\n原厂固件的 DT compatible 通常与 ZWRT 不同，安装器会使用 --force-board；请务必确认机型与 boot 分区大小完全一致。\n\n确认继续吗？",
 				det.Board.Model, det.Board.Slug, stockLine, det.MatchReason, det.BootPart, det.BootPartSize/1024, det.Board.Mtd1Size/1024)
 		}
-		var ret int
 		traceStage("stock: showing confirm dialog")
-		a.runOnUI(func() {
-			traceStage("stock: confirm dialog on UI thread")
-			title := "确认原厂固件刷 U-Boot"
-			if det.Custom {
-				title = "确认自定义安装器刷入"
-			}
-			ret = walk.MsgBox(a.mw, title, stripNUL(msg), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
-		})
-		traceStage(fmt.Sprintf("stock: confirm result=%d", ret))
-		if ret != walk.DlgCmdYes {
+		title := "确认原厂固件刷 U-Boot"
+		if det.Custom {
+			title = "确认自定义安装器刷入"
+		}
+		ok := a.ui.Confirm(title, stripNUL(msg), true)
+		traceStage(fmt.Sprintf("stock: confirm result=%v", ok))
+		if !ok {
 			a.logf("用户取消原厂刷写。")
 			a.setStatus("已取消原厂刷写", colOrange)
 			a.setDetail("未对设备做任何修改。", colGray)
@@ -1233,7 +926,7 @@ func (a *App) onCheckOnly() {
 	defer a.recoverUI("只读体检")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		a.warn("输入有误", stripNUL(err.Error()))
 		return
 	}
 	mode := a.connMode
@@ -1275,7 +968,7 @@ func (a *App) onCheckOnly() {
 		a.setProgress(100)
 		a.setStatus("只读体检通过："+det.Board.Model, colGreen)
 		a.setDetail("--check 已通过，0 字节写入 Flash；可以继续点击“一键刷入 U-Boot”。", colGreen)
-		a.showMsg("只读体检通过", fmt.Sprintf("设备：%s（%s）\n安装器只读体检通过，未写入任何 Flash 数据。", det.Board.Model, det.Board.Slug), walk.MsgBoxOK|walk.MsgBoxIconInformation)
+		a.info("只读体检通过", fmt.Sprintf("设备：%s（%s）\n安装器只读体检通过，未写入任何 Flash 数据。", det.Board.Model, det.Board.Slug))
 	})
 }
 
@@ -1283,7 +976,7 @@ func (a *App) onUninstall() {
 	defer a.recoverUI("卸载/还原原厂")
 	conf, err := a.readConf()
 	if err != nil {
-		walk.MsgBox(a.mw, "输入有误", stripNUL(err.Error()), walk.MsgBoxOK|walk.MsgBoxIconWarning)
+		a.warn("输入有误", stripNUL(err.Error()))
 		return
 	}
 	mode := a.connMode
@@ -1310,11 +1003,8 @@ func (a *App) onUninstall() {
 			a.failTask("无需卸载", fmt.Errorf("设备当前运行原厂固件，未安装 ZWRT U-Boot，无需执行卸载/还原"))
 			return
 		}
-		var ret int
-		a.runOnUI(func() {
-			ret = walk.MsgBox(a.mw, "确认卸载", stripNUL(fmt.Sprintf("设备：%s（%s）\n\n将擦除 Slot A/B 并还原原厂 bootcmd，保留原厂 Env 与配置池。\n确认继续吗？", det.Board.Model, det.Board.Slug)), walk.MsgBoxYesNo|walk.MsgBoxIconWarning)
-		})
-		if ret != walk.DlgCmdYes {
+		ok := a.ui.Confirm("确认卸载", stripNUL(fmt.Sprintf("设备：%s（%s）\n\n将擦除 Slot A/B 并还原原厂 bootcmd，保留原厂 Env 与配置池。\n确认继续吗？", det.Board.Model, det.Board.Slug)), true)
+		if !ok {
 			a.logf("用户取消卸载。")
 			return
 		}
@@ -1345,7 +1035,7 @@ func (a *App) onUninstall() {
 		a.setProgress(100)
 		a.setStatus("卸载/还原成功："+det.Board.Model, colGreen)
 		a.setDetail("Slot A/B 已擦除，原厂 bootcmd 已恢复。", colGreen)
-		a.showMsg("卸载/还原成功", "ZWRT U-Boot 已卸载，原厂 bootcmd 已恢复。请自行重启设备。", walk.MsgBoxOK|walk.MsgBoxIconInformation)
+		a.info("卸载/还原成功", "ZWRT U-Boot 已卸载，原厂 bootcmd 已恢复。请自行重启设备。")
 	})
 }
 
@@ -1356,7 +1046,7 @@ func (a *App) onModels() {
 		sb.WriteString(fmt.Sprintf("%2d. %-18s %-32s [%s]\n", i+1, b.Slug, b.Model, b.Soc))
 	}
 	sb.WriteString("\n自动校验依据：/proc/device-tree/compatible、DT model、/tmp/sysinfo/model、ubus system board、/proc/mtd。\n仅 g100s_17n3 默认不允许一键刷入（仅 TTL 纯内存测试）。\n未知机型：选择本地 ARM64 安装器并勾选“自定义安装器模式”，强制 --force-board，仍由安装器 --check 校验布局。")
-	walk.MsgBox(a.mw, "支持的 ZWRT U-Boot 机型", stripNUL(sb.String()), walk.MsgBoxOK|walk.MsgBoxIconInformation)
+	a.info("支持的 ZWRT U-Boot 机型", sb.String())
 }
 
 var _ *ssh.Client

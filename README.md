@@ -4,6 +4,7 @@
 > 直接下载已编译的 Windows x64 版：https://github.com/1948067484/zwrt-uboot-oneclick/releases/latest
 
 ## 功能
+- **全新深色界面（v1.0.25）**：界面升级为 WebView2 深色现代风格（左侧状态与 5 步流程 + 右侧状态 / 连接 / 刷机素材 / 运行日志 + 底部主操作栏，自定义标题栏支持拖动与最小化 / 关闭），所有刷机、校验与安装器逻辑保持不变。运行需要系统已安装 Microsoft Edge WebView2 Runtime（Windows 11 及大多数 Windows 10 已自带）。
 - 内嵌 `zwrt-uboot` 最新构建 `165827ec`（GitHub Actions Run `51747037294`）的 **全部 30 款量产机型**单文件安装器（`assets/installers/`，含新增 ZTE G100）。
 - 支持 **SSH / Telnet 两个按钮切换连接**：切换时自动在 22 / 23 端口间切换；Telnet 为明文，仅建议在可信局域网使用。切换到 Telnet 时会询问“当前设备是否运行原厂固件？”：
   - 选择“是”：强制从“原厂固件模式机型”下拉框手动选择机型，不自动猜测；未选择时点击“一键刷入 U-Boot”会被拦截，选择机型后点击“原厂固件刷 U-Boot”或“一键刷入 U-Boot”都会执行原厂固件刷写流程。
@@ -37,7 +38,7 @@
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
   -ldflags "-H=windowsgui -buildid=" -o zwrt-uboot-oneclick.exe .
 ```
-图标/清单资源位于 `app.ico`、`app.manifest`、`rsrc_windows_amd64.syso`。
+界面为 `ui/index.html`（通过 `go:embed` 内嵌，逻辑桥接见 `ui_web.go`）。图标/清单资源位于 `app.ico`、`app.manifest`、`rsrc_windows_amd64.syso`。
 
 ## 单元/模拟测试
 ```bash

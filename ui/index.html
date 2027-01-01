@@ -1,0 +1,1408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZWRT U-Boot 一键刷机工具</title>
+<style>
+:root{
+  --bg0:#070b16;
+  --panel:rgba(15,23,42,.78);
+  --line:rgba(125,150,205,.17);
+  --line2:rgba(125,150,205,.09);
+  --text:#e9eefb;
+  --sub:#93a4c3;
+  --muted:#617391;
+  --blue:#5b8cff;
+  --green:#34d399;
+  --amber:#fbbf24;
+  --red:#fb7185;
+  --radius:16px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden}
+body{
+  background:
+    radial-gradient(1100px 520px at 8% -12%, rgba(56,97,255,.20), transparent 62%),
+    radial-gradient(900px 480px at 102% 2%, rgba(124,58,237,.15), transparent 64%),
+    radial-gradient(800px 500px at 45% 112%, rgba(16,185,129,.08), transparent 62%),
+    linear-gradient(165deg,#070c19 0%,#0a1122 46%,#070c18 100%);
+  color:var(--text);
+  font-family:"Microsoft YaHei UI","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  font-size:13px;
+  user-select:none;
+  -webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;opacity:.35;
+  background-image:linear-gradient(rgba(120,150,220,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(120,150,220,.035) 1px,transparent 1px);
+  background-size:44px 44px;
+  mask-image:radial-gradient(ellipse at 50% 30%,#000 0%,transparent 78%);
+  -webkit-mask-image:radial-gradient(ellipse at 50% 30%,#000 0%,transparent 78%);
+}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:rgba(110,135,185,.28);border-radius:9px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:rgba(130,160,220,.45);background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+
+.app{position:absolute;left:0;top:0;z-index:1;display:flex;flex-direction:column;width:1200px;height:880px;transform-origin:0 0;padding:0 18px 14px;gap:12px}
+
+/* ---------- top bar ---------- */
+.topbar{height:58px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:8px 2px 0}
+.logo{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;flex-shrink:0;
+  background:linear-gradient(140deg,#3b82f6 0%,#6366f1 52%,#8b5cf6 100%);
+  box-shadow:0 8px 22px rgba(79,70,229,.45),inset 0 1px 0 rgba(255,255,255,.35)}
+.logo svg{width:21px;height:21px;color:#fff;filter:drop-shadow(0 1px 3px rgba(0,0,0,.35))}
+.brand{font-size:18px;font-weight:800;letter-spacing:.4px;color:#f2f6ff;text-shadow:0 1px 12px rgba(120,160,255,.25)}
+.ver{font-size:11px;color:#9fb0d0;border:1px solid var(--line);background:rgba(30,41,59,.55);padding:3px 8px;border-radius:7px;font-variant-numeric:tabular-nums}
+.top-spacer{flex:1}
+.top-link{display:inline-flex;align-items:center;gap:6px;color:#9fb1d0;background:transparent;border:0;font:inherit;font-size:12.5px;cursor:pointer;padding:6px 9px;border-radius:8px;transition:.16s}
+.top-link:hover{color:#e8f0ff;background:rgba(96,130,190,.12)}
+.top-link svg{width:15px;height:15px}
+.win-btns{display:flex;align-items:center;gap:4px;margin-left:4px;padding-left:8px;border-left:1px solid var(--line2)}
+.win-btn{width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:#8ea3c4;display:grid;place-items:center;cursor:pointer;transition:.15s;padding:0}
+.win-btn:hover{background:rgba(96,130,190,.18);color:#eef4ff}
+.win-btn.close:hover{background:linear-gradient(150deg,#e11d48,#f43f5e);color:#fff}
+.win-btn svg{width:14px;height:14px;pointer-events:none}
+
+/* ---------- layout ---------- */
+.layout{flex:1;min-height:0;display:flex;gap:15px}
+.side{width:292px;flex-shrink:0;display:flex;flex-direction:column;gap:12px;min-height:0}
+.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px}
+
+.card{position:relative;background:linear-gradient(180deg,rgba(17,26,46,.86),rgba(10,17,32,.84));
+  border:1px solid var(--line);border-radius:var(--radius);
+  box-shadow:0 20px 44px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.04);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+
+/* ---------- sidebar ---------- */
+.status-card{padding:15px 16px 13px;flex-shrink:0}
+.conn-head{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:700;color:#e8f0ff}
+.dot{width:9px;height:9px;border-radius:50%;background:#64748b;box-shadow:0 0 0 4px rgba(100,116,139,.15);flex-shrink:0}
+.dot.ok{background:#34d399;box-shadow:0 0 0 4px rgba(52,211,153,.16),0 0 14px rgba(52,211,153,.75)}
+.dot.busy{background:#60a5fa;box-shadow:0 0 0 4px rgba(96,165,250,.18),0 0 14px rgba(96,165,250,.75);animation:pulse 1.15s ease-in-out infinite}
+.dot.err{background:#fb7185;box-shadow:0 0 0 4px rgba(251,113,133,.18),0 0 14px rgba(251,113,133,.7)}
+@keyframes pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.72);opacity:.65}}
+.conn-addr{margin-top:8px;font-size:15px;font-weight:700;font-family:"Cascadia Mono","Consolas",monospace;color:#dce7fb;letter-spacing:.2px;word-break:break-all}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font-size:11px;padding:3px 8px;border-radius:7px;background:rgba(52,211,153,.09);border:1px solid rgba(52,211,153,.24);color:#7ee8bd;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.chip.blue{background:rgba(59,130,246,.11);border-color:rgba(96,165,250,.26);color:#9cc4ff}
+.chip.amber{background:rgba(251,191,36,.1);border-color:rgba(251,191,36,.25);color:#fcd34d}
+.side-card{padding:12px 8px 10px;display:flex;flex-direction:column;flex:1;min-height:0}
+.side-label{margin:0 10px 6px;font-size:12px;font-weight:700;color:#8ea3c4;letter-spacing:.8px;display:flex;align-items:center;gap:7px}
+.side-label svg{width:14px;height:14px;color:#6f8bd6}
+.steps{list-style:none;margin:0;padding:0 4px;display:flex;flex-direction:column;gap:2px;overflow:hidden;flex:1;justify-content:flex-start}
+.step{display:flex;gap:12px;padding:9px 8px;border-radius:11px;position:relative;transition:background .2s}
+.step.active{background:rgba(59,130,246,.07)}
+.step + .step::before{content:"";position:absolute;left:21px;top:-5px;width:2px;height:12px;background:linear-gradient(180deg,transparent,rgba(105,131,180,.36),transparent)}
+.step .orb{width:26px;height:26px;border-radius:50%;border:1.5px solid rgba(110,136,180,.42);display:grid;place-items:center;flex-shrink:0;
+  color:#6f84a6;font-size:11.5px;font-weight:800;background:rgba(9,15,30,.65);transition:.22s;position:relative;z-index:1}
+.step .orb svg{width:13px;height:13px;display:none}
+.step.done .orb{background:linear-gradient(150deg,#16c784,#34d399);border-color:transparent;color:#03170e;box-shadow:0 0 16px rgba(52,211,153,.38)}
+.step.done .orb svg{display:block}
+.step.done .orb .num{display:none}
+.step.active .orb{border-color:#5b8cff;color:#b9ceff;box-shadow:0 0 0 4px rgba(91,140,255,.13),0 0 16px rgba(91,140,255,.35)}
+.step.active .orb::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:1.5px solid rgba(91,140,255,.5);animation:ring 1.7s ease-out infinite}
+.step:not(.busy-anim).active .orb::after{display:none}
+@keyframes ring{0%{transform:scale(.85);opacity:.8}100%{transform:scale(1.35);opacity:0}}
+.step.error .orb{border-color:#fb7185;color:#ffd0d7;background:rgba(244,63,94,.14);box-shadow:0 0 0 4px rgba(251,113,133,.12)}
+.step .stitle{font-size:13.5px;font-weight:700;color:#d3def2;line-height:1.25}
+.step.pending .stitle{color:#8094b3;font-weight:600}
+.step.error .stitle{color:#ffc2cb}
+.step .ssub{font-size:11px;color:#5f7393;margin-top:3px;line-height:1.3}
+.step.pending .ssub{color:#50627f}
+.side-tip{margin:8px 8px 0;padding:9px 10px;border-radius:10px;background:rgba(251,113,133,.065);border:1px solid rgba(251,113,133,.18);color:#b08a95;font-size:10.5px;line-height:1.58;flex-shrink:0}
+.side-tip b{display:flex;align-items:center;gap:5px;color:#f3a3b0;font-size:11px;margin-bottom:3px;letter-spacing:.3px}
+.side-tip svg{width:12px;height:12px;flex-shrink:0}
+.side-foot{margin-top:auto;padding:10px 8px 2px;display:flex;flex-direction:column;gap:9px;border-top:1px solid var(--line2)}
+.btn-models{width:100%;height:34px;border-radius:10px;border:1px solid var(--line);background:rgba(15,25,46,.6);color:#b9c9e4;font:inherit;font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;transition:.16s}
+.btn-models:hover{border-color:rgba(120,160,255,.5);color:#eef4ff;background:rgba(30,45,80,.7)}
+.btn-models svg{width:14px;height:14px;color:#7c9bf0}
+.btn-models span{font-size:10.5px;font-weight:700;color:#8ea4cc;background:rgba(90,120,180,.18);padding:1px 6px;border-radius:5px}
+.foot-note{font-size:10.5px;color:#4f6180;line-height:1.55;padding:0 3px;text-align:center}
+
+/* ---------- hero ---------- */
+.hero{flex-shrink:0;padding:17px 22px 15px;display:flex;gap:18px;align-items:center;overflow:hidden}
+.hero::after{content:"";position:absolute;inset:0;border-radius:var(--radius);pointer-events:none;
+  background:radial-gradient(520px 200px at 88% 0%,rgba(52,211,153,.1),transparent 70%),radial-gradient(420px 180px at 0% 100%,rgba(59,130,246,.09),transparent 70%)}
+.hero-main{flex:1;min-width:0;position:relative;z-index:1}
+.hero-title{font-size:25px;font-weight:800;letter-spacing:.4px;line-height:1.22;color:#eef4ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 2px 18px rgba(0,0,0,.35)}
+.hero-title.green{color:#5ee9a5;text-shadow:0 0 24px rgba(52,211,153,.32)}
+.hero-title.red{color:#fb8fa0;text-shadow:0 0 24px rgba(251,113,133,.25)}
+.hero-title.orange{color:#fcd34d}
+.hero-title.blue{color:#bcd4ff}
+.progress-track{height:12px;border-radius:99px;background:rgba(28,39,64,.92);margin-top:13px;overflow:hidden;border:1px solid rgba(105,135,195,.15);box-shadow:inset 0 1px 4px rgba(0,0,0,.55)}
+.progress-fill{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#15a35a 0%,#34d399 55%,#86efac 100%);box-shadow:0 0 18px rgba(52,211,153,.55);transition:width .5s cubic-bezier(.22,1,.36,1)}
+.progress-fill.idle{background:linear-gradient(90deg,#334155,#64748b);box-shadow:none}
+.progress-fill.err{background:linear-gradient(90deg,#be123c,#fb7185);box-shadow:0 0 16px rgba(251,113,133,.5)}
+.hero-subrow{display:flex;align-items:center;gap:14px;margin-top:9px;min-height:18px}
+.hero-sub{flex:1;min-width:0;font-size:12px;color:#8fa2c2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero-right{width:136px;flex-shrink:0;text-align:right;position:relative;z-index:1}
+.pct{font-size:42px;font-weight:800;line-height:1;letter-spacing:-1px;font-variant-numeric:tabular-nums;
+  background:linear-gradient(180deg,#a7f7d2 0%,#34d399 78%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 14px rgba(52,211,153,.25))}
+.pct.idle{background:linear-gradient(180deg,#b9c8e5,#7084a6);-webkit-background-clip:text;background-clip:text;filter:none}
+.pct.err{background:linear-gradient(180deg,#ffc2cb,#fb7185);-webkit-background-clip:text;background-clip:text}
+.hero-time{font-size:11px;color:#6f84a5;margin-top:8px;font-variant-numeric:tabular-nums}
+
+/* ---------- connection card ---------- */
+.conn-card{flex-shrink:0;padding:14px 18px 15px}
+.card-head{display:flex;align-items:center;gap:9px;margin-bottom:11px;min-width:0}
+.card-title{display:inline-flex;align-items:center;gap:7px;font-size:13.5px;font-weight:800;color:#dfe9fa;letter-spacing:.3px;white-space:nowrap}
+.card-title svg{width:16px;height:16px;color:#7093ff}
+.card-sub{font-size:11.5px;color:#7488a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.conn-row{display:flex;align-items:center;gap:13px;flex-wrap:wrap}
+.segmented{display:inline-flex;padding:3px;border-radius:11px;background:rgba(6,11,24,.75);border:1px solid var(--line);gap:2px}
+.segmented button{border:0;background:transparent;color:#8497b7;padding:6px 12px;border-radius:8px;font:inherit;font-weight:700;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:.16s;white-space:nowrap}
+.segmented button:hover:not(:disabled){color:#cfe0ff}
+.segmented button:disabled{cursor:not-allowed;opacity:.55}
+.segmented button .mdot{width:6px;height:6px;border-radius:50%;background:#5a6c8b;flex-shrink:0}
+.segmented button.active{background:linear-gradient(180deg,rgba(59,130,246,.34),rgba(59,130,246,.17));color:#e0edff;box-shadow:inset 0 0 0 1px rgba(96,165,250,.45),0 4px 14px rgba(37,99,235,.22)}
+.segmented button.active .mdot{background:#60a5fa;box-shadow:0 0 8px #60a5fa}
+.segmented button[data-mode="telnet"].active{background:linear-gradient(180deg,rgba(251,191,36,.22),rgba(251,191,36,.09));color:#fde68a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.42),0 4px 14px rgba(217,119,6,.18)}
+.segmented button[data-mode="telnet"].active .mdot{background:#fbbf24;box-shadow:0 0 8px #fbbf24}
+.check{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#a7b8d4;cursor:pointer;user-select:none;white-space:nowrap}
+.check input{position:absolute;opacity:0;width:0;height:0}
+.check .box{width:15px;height:15px;border-radius:5px;border:1.5px solid rgba(120,145,190,.45);background:rgba(8,14,28,.75);display:grid;place-items:center;transition:.15s;flex-shrink:0}
+.check .box svg{width:10px;height:10px;color:#fff;opacity:0;transition:.15s}
+.check input:checked + .box{background:linear-gradient(135deg,#3b82f6,#6366f1);border-color:transparent;box-shadow:0 0 10px rgba(59,130,246,.4)}
+.check input:checked + .box svg{opacity:1}
+.check input:focus-visible + .box{box-shadow:0 0 0 3px rgba(91,140,255,.25)}
+.check.disabled{opacity:.45;cursor:not-allowed}
+.grid4{display:grid;grid-template-columns:1.15fr .62fr .95fr 1.25fr;gap:10px;margin-top:12px}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.field span{font-size:11px;color:#6e83a4;font-weight:600}
+.field input,.select select{height:34px;width:100%;border-radius:9px;border:1px solid rgba(105,133,185,.24);background:rgba(6,11,24,.72);color:#e2ecfd;padding:0 11px;font:inherit;font-size:12.5px;outline:none;transition:.18s}
+.field input:focus,.select select:focus{border-color:#5b8cff;box-shadow:0 0 0 3px rgba(91,140,255,.16);background:rgba(9,15,31,.92)}
+.field input:disabled{opacity:.42;cursor:not-allowed}
+.field input::placeholder{color:#4c5f7e}
+input:-webkit-autofill{-webkit-text-fill-color:#e2ecfd;transition:background-color 99999s ease-in-out 0s}
+
+/* ---------- materials card ---------- */
+.mat-card{flex-shrink:0;padding:14px 18px 12px}
+.mat-row{display:flex;align-items:flex-start;gap:13px;padding:10px 0;border-top:1px solid var(--line2)}
+.mat-row:first-of-type{border-top:0;padding-top:3px}
+.mat-row:last-of-type{padding-bottom:2px}
+.mat-icon{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex-shrink:0;border:1px solid transparent}
+.mat-icon svg{width:17px;height:17px}
+.mat-icon.blue{background:rgba(59,130,246,.14);border-color:rgba(96,165,250,.28);color:#7db2ff}
+.mat-icon.purple{background:rgba(139,92,246,.14);border-color:rgba(167,139,250,.3);color:#b6a0ff}
+.mat-icon.green{background:rgba(52,211,153,.11);border-color:rgba(52,211,153,.25);color:#5ee9a5}
+.mat-icon.amber{background:rgba(251,191,36,.11);border-color:rgba(251,191,36,.25);color:#fcd34d}
+.mat-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.mat-top{display:flex;align-items:center;gap:8px;min-width:0}
+.tag{font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:6px;letter-spacing:.3px;flex-shrink:0;white-space:nowrap}
+.tag.blue{background:rgba(37,99,235,.22);color:#93c5fd;border:1px solid rgba(96,165,250,.32)}
+.tag.green{background:rgba(5,150,105,.22);color:#6ee7b7;border:1px solid rgba(52,211,153,.32)}
+.tag.amber{background:rgba(180,120,8,.22);color:#fcd34d;border:1px solid rgba(251,191,36,.32)}
+.tag.purple{background:rgba(109,40,217,.24);color:#c4b5fd;border:1px solid rgba(167,139,250,.32)}
+.tag.gray{background:rgba(71,85,105,.28);color:#a8b6cc;border:1px solid rgba(148,163,184,.25)}
+.mat-name{font-size:12.5px;font-weight:700;color:#e2ecfd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mat-sub{font-size:11px;color:#6f84a5;line-height:1.45;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mat-row.tall .mat-sub{white-space:normal}
+.mat-actions{display:flex;gap:7px;flex-shrink:0;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:46%}
+.select{position:relative;flex:1;min-width:0;max-width:520px}
+.select select{appearance:none;-webkit-appearance:none;padding-right:30px;font-size:12.5px;cursor:pointer;background:rgba(6,11,24,.72)}
+.select::after{content:"";position:absolute;right:12px;top:50%;width:7px;height:7px;border-right:1.5px solid #7e93b6;border-bottom:1.5px solid #7e93b6;transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.select select:disabled{opacity:.5;cursor:not-allowed}
+.opt-row{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding-top:2px}
+.opt-row .check{font-size:12px;color:#a9bad5}
+
+/* ---------- buttons ---------- */
+.btn{appearance:none;height:32px;padding:0 13px;border-radius:10px;border:1px solid rgba(117,143,196,.26);background:rgba(17,26,46,.72);color:#c7d6ee;font:inherit;font-size:12px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;transition:.16s}
+.btn svg{width:13px;height:13px;flex-shrink:0}
+.btn:hover:not(:disabled){border-color:rgba(120,160,255,.55);background:rgba(28,42,74,.85);color:#eef4ff}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn:disabled{opacity:.38;cursor:not-allowed;filter:saturate(.55)}
+.btn.small{height:28px;padding:0 10px;font-size:11.5px;border-radius:8px}
+.btn.ghost{background:rgba(9,15,30,.45)}
+.btn.blue{background:linear-gradient(180deg,rgba(59,130,246,.28),rgba(37,99,235,.16));border-color:rgba(96,165,250,.36);color:#c5ddff}
+.btn.blue:hover:not(:disabled){background:linear-gradient(180deg,rgba(59,130,246,.4),rgba(37,99,235,.26));border-color:rgba(120,175,255,.65);color:#fff}
+.btn.amber{background:linear-gradient(180deg,rgba(251,191,36,.16),rgba(180,120,8,.12));border-color:rgba(251,191,36,.3);color:#fde4a0}
+.btn.amber:hover:not(:disabled){border-color:rgba(251,191,36,.6);background:rgba(180,120,8,.2);color:#fff3c4}
+.btn.danger:hover:not(:disabled){border-color:rgba(251,113,133,.6);color:#fecdd3;background:rgba(244,63,94,.12)}
+.btn.primary{border:0;height:46px;padding:0 25px;border-radius:13px;font-size:14px;font-weight:800;color:#fff;letter-spacing:.4px;
+  background:linear-gradient(100deg,#2563eb 0%,#4f7cff 46%,#7c5cff 100%);
+  box-shadow:0 10px 28px rgba(59,112,255,.38),inset 0 1px 0 rgba(255,255,255,.26)}
+.btn.primary:hover:not(:disabled){filter:brightness(1.09);box-shadow:0 12px 34px rgba(79,110,255,.5)}
+.btn.primary:disabled{background:linear-gradient(100deg,#334155,#475569);box-shadow:none;opacity:.75}
+.btn.primary svg{width:17px;height:17px}
+.btn.modal-ok{height:34px;padding:0 18px;border:0;background:linear-gradient(100deg,#3b82f6,#6366f1);color:#fff;box-shadow:0 6px 18px rgba(59,130,246,.35)}
+.btn.modal-ok:hover{filter:brightness(1.1);border:0}
+.btn.modal-danger{height:34px;padding:0 18px;border:0;background:linear-gradient(100deg,#e11d48,#fb7185);color:#fff;box-shadow:0 6px 18px rgba(225,29,72,.35)}
+.btn.modal-danger:hover{filter:brightness(1.08);border:0}
+.btn.modal-cancel{height:34px;padding:0 16px}
+
+/* ---------- log card ---------- */
+.log-card{flex:1;min-height:128px;display:flex;flex-direction:column;padding:12px 15px 13px}
+.log-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-shrink:0}
+.log-head .card-title{font-size:13px;color:#c7d4ea}
+.log-head .card-title svg{color:#8ea0bf}
+.log-tools{margin-left:auto;display:flex;gap:3px}
+.log-tools button{border:0;background:transparent;color:#7f93b3;font:inherit;font-size:11.5px;cursor:pointer;padding:4px 8px;border-radius:6px;transition:.14s}
+.log-tools button:hover{color:#e2ecfd;background:rgba(96,130,190,.13)}
+.console{flex:1;min-height:66px;background:rgba(3,7,16,.9);border:1px solid rgba(90,118,170,.15);border-radius:11px;padding:9px 12px 10px;overflow-y:auto;
+  font-family:"Cascadia Mono","Consolas","Microsoft YaHei UI",monospace;font-size:11.5px;line-height:1.68;color:#9fb0c9;user-select:text;box-shadow:inset 0 2px 12px rgba(0,0,0,.45)}
+.console .line{white-space:pre-wrap;word-break:break-all}
+.console .ts{color:#42516c;margin-right:8px;user-select:none}
+.console .line.ok{color:#5ee9a5}
+.console .line.warn{color:#fcd34d}
+.console .line.err{color:#fb8fa0}
+.console .line.head{color:#a7c1f0;font-weight:600}
+.console .line.dim{color:#7387a6}
+.console .empty{color:#465772;font-style:italic}
+
+/* ---------- footer ---------- */
+.footer{flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 2px 1px}
+.footer-left{display:flex;gap:7px;flex-wrap:wrap;flex:1;min-width:0}
+.footer-left .btn{height:33px;font-size:11.5px;padding:0 11px;border-radius:9px}
+.footer-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+
+/* ---------- modal ---------- */
+.modal-mask{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;padding:26px;background:rgba(2,5,15,.74);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.modal-mask.show{display:flex}
+.modal{width:min(620px,92vw);max-height:84vh;display:flex;flex-direction:column;overflow:hidden;
+  background:linear-gradient(180deg,#121d35 0%,#0b1325 100%);border:1px solid rgba(125,155,215,.3);border-radius:16px;
+  box-shadow:0 34px 90px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.06);animation:pop .18s ease}
+.modal.wide{width:min(800px,94vw)}
+@keyframes pop{from{transform:translateY(8px) scale(.985);opacity:0}to{transform:none;opacity:1}}
+.modal-head{display:flex;align-items:center;gap:11px;padding:17px 18px 10px;flex-shrink:0}
+.modal-icon{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;flex-shrink:0}
+.modal-icon svg{width:17px;height:17px}
+.modal-icon.info{background:rgba(59,130,246,.16);color:#8ab6ff;border:1px solid rgba(96,165,250,.3)}
+.modal-icon.warning{background:rgba(251,191,36,.14);color:#fcd34d;border:1px solid rgba(251,191,36,.3)}
+.modal-icon.error{background:rgba(251,113,133,.14);color:#fb8fa0;border:1px solid rgba(251,113,133,.3)}
+.modal-icon.question{background:rgba(139,92,246,.16);color:#c4b5fd;border:1px solid rgba(167,139,250,.3)}
+.modal-title{font-size:15px;font-weight:800;color:#eef4ff;line-height:1.35}
+.modal-body{padding:2px 18px 16px;color:#aebdd6;font-size:12.5px;line-height:1.75;overflow-y:auto;white-space:pre-wrap;word-break:break-word;user-select:text}
+.modal-body.html{white-space:normal}
+.modal-foot{padding:12px 18px 15px;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line2);flex-shrink:0}
+.models-search{width:100%;height:34px;border-radius:9px;border:1px solid rgba(105,133,185,.28);background:rgba(6,11,24,.72);color:#e2ecfd;padding:0 11px;font:inherit;font-size:12.5px;outline:none;margin-bottom:10px}
+.models-search:focus{border-color:#5b8cff;box-shadow:0 0 0 3px rgba(91,140,255,.16)}
+.models-table{width:100%;border-collapse:collapse;font-size:12px}
+.models-table th{text-align:left;color:#7389aa;font-weight:700;font-size:11px;padding:6px 8px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#0e1830}
+.models-table td{padding:7px 8px;border-bottom:1px solid var(--line2);color:#c3d1e8;vertical-align:middle}
+.models-table tr:hover td{background:rgba(59,130,246,.07)}
+.models-table td.mono{font-family:"Cascadia Mono","Consolas",monospace;color:#9fc0ff;font-size:11.5px}
+.models-table td.muted{color:#778ba9}
+.models-wrap{max-height:46vh;overflow:auto;border:1px solid var(--line2);border-radius:10px}
+.help-grid{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:start}
+.help-grid .k{color:#8fb0ff;font-weight:800}
+.help-tip{margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(251,113,133,.08);border:1px solid rgba(251,113,133,.22);color:#fda4af;font-size:12px;line-height:1.65}
+
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);z-index:120;background:rgba(15,26,48,.96);border:1px solid rgba(125,155,215,.35);color:#dbe7fb;font-size:12px;padding:8px 15px;border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:.22s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:1080px){
+  .side{width:266px}
+  .hero-title{font-size:22px}
+  .pct{font-size:36px}
+  .mat-actions{max-width:52%}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.2 2.2 4.6 13.7c-.3.4 0 .9.5.9h5.3l-1 6.9c-.1.6.7.9 1.1.4l8.9-11.7c.3-.4 0-.9-.5-.9h-5.4l1.1-6.7c.1-.6-.8-1-1.4-.4Z"/></svg>
+    </div>
+    <div class="brand">ZWRT U-Boot 一键刷机工具</div>
+    <div class="ver" id="verChip">v1.0.25</div>
+    <div class="top-spacer"></div>
+    <button class="top-link" id="btnHelp" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+      使用说明
+    </button>
+    <div class="win-btns">
+      <button class="win-btn" id="btnWinMin" type="button" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+      <button class="win-btn close" id="btnWinClose" type="button" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- ================= sidebar ================= -->
+    <aside class="side">
+      <section class="card status-card">
+        <div class="conn-head"><span class="dot" id="sdot"></span><span id="sstate">等待连接</span></div>
+        <div class="conn-addr" id="saddr">192.168.1.1:22</div>
+        <div class="chips">
+          <span class="chip blue" id="smode">SSH 加密</span>
+          <span class="chip" id="sboard" style="display:none">机型：自动识别</span>
+          <span class="chip amber" id="sstock" style="display:none">原厂固件</span>
+        </div>
+      </section>
+
+      <section class="card side-card">
+        <div class="side-label">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+          刷机流程
+        </div>
+        <ol class="steps" id="steps"></ol>
+        <div class="side-tip">
+          <b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.8 19h18.4L12 3Z"/><path d="M12 9v4.5"/><path d="M12 16.5h.01"/></svg>刷机有风险</b>
+          请保持路由器供电稳定并使用有线连接；工具不会改动原厂 Stage-1/Stage-2，默认刷写完成后不自动重启设备。
+        </div>
+        <div class="side-foot">
+          <button class="btn-models" id="btnModels" type="button" data-lock>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>
+            支持机型 <span id="modelCount">30</span>
+          </button>
+          <div class="foot-note" id="footNote">内嵌 zwrt-uboot 165827ec · 30 款机型<br>USB / 网口本地刷写 · Windows x64</div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- ================= main ================= -->
+    <main class="main">
+      <section class="card hero">
+        <div class="hero-main">
+          <div class="hero-title" id="heroTitle">等待连接设备</div>
+          <div class="progress-track"><div class="progress-fill idle" id="progFill"></div></div>
+          <div class="hero-subrow"><div class="hero-sub" id="heroDetail">未检测。点击“自动检测型号”或直接点击“一键刷入 U-Boot”。</div></div>
+        </div>
+        <div class="hero-right">
+          <div class="pct idle" id="pct">0%</div>
+          <div class="hero-time" id="elapsed">就绪</div>
+        </div>
+      </section>
+
+      <section class="card conn-card" id="connCard">
+        <div class="card-head">
+          <div class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 0 1 0 10h-2"/><path d="M8 12h8"/></svg>
+            连接设备
+          </div>
+          <div class="card-sub" id="connHint">当前：SSH（端口 22，加密）</div>
+          <button class="btn ghost small" id="btnTransfer" type="button" data-lock>仅测试上传</button>
+        </div>
+        <div class="conn-row">
+          <div class="segmented" id="segMode" role="group" aria-label="连接方式">
+            <button type="button" data-mode="ssh" class="active" data-lock><span class="mdot"></span>SSH（加密）</button>
+            <button type="button" data-mode="telnet" data-lock><span class="mdot"></span>Telnet（明文）</button>
+          </div>
+          <label class="check" id="noPassWrap"><input type="checkbox" id="noPass" data-lock><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>无密码登录</label>
+        </div>
+        <div class="grid4">
+          <label class="field"><span>设备 IP</span><input id="addr" value="192.168.1.1" spellcheck="false" autocomplete="off" data-lock></label>
+          <label class="field"><span>端口</span><input id="port" value="22" inputmode="numeric" autocomplete="off" data-lock></label>
+          <label class="field"><span>用户名</span><input id="user" value="root" spellcheck="false" autocomplete="off" data-lock></label>
+          <label class="field"><span>密码</span><input id="pass" type="password" placeholder="留空表示无密码" autocomplete="off" data-lock></label>
+        </div>
+      </section>
+
+      <section class="card mat-card" id="matCard">
+        <div class="card-head">
+          <div class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+            刷机素材
+          </div>
+          <div class="card-sub">安装器默认使用内置版本，可临时切换本地文件或远程最新 Release</div>
+        </div>
+
+        <div class="mat-row tall">
+          <div class="mat-icon blue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>
+          </div>
+          <div class="mat-body">
+            <div class="mat-top"><span class="tag blue" id="instTag">内置</span><span class="mat-name" id="instName">zwrt-uboot 165827ec（30 款机型）</span></div>
+            <div class="mat-sub" id="instSub">当前：内置 zwrt-uboot 165827ec（30 款机型）</div>
+          </div>
+          <div class="mat-actions">
+            <button class="btn small ghost" id="btnLocal" type="button" data-lock>选择本地安装器…</button>
+            <button class="btn small ghost" id="btnRemote" type="button" data-lock>远程获取最新</button>
+            <button class="btn small ghost" id="btnBuiltin" type="button" data-lock>恢复内置</button>
+          </div>
+        </div>
+
+        <div class="mat-row tall">
+          <div class="mat-icon purple">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4"/><path d="M15 2v4"/><path d="M9 18v4"/><path d="M15 18v4"/><path d="M2 9h4"/><path d="M2 15h4"/><path d="M18 9h4"/><path d="M18 15h4"/></svg>
+          </div>
+          <div class="mat-body">
+            <div class="mat-top"><span class="tag purple">机型</span><span class="mat-name">原厂固件模式机型</span></div>
+            <div class="mat-sub">Telnet 确认为原厂固件时必须手动选择；其它情况保持“自动识别（推荐）”即可</div>
+          </div>
+          <div class="mat-actions" style="max-width:52%">
+            <div class="select"><select id="manualBoard" data-lock></select></div>
+          </div>
+        </div>
+
+        <div class="mat-row tall">
+          <div class="mat-icon green">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+          <div class="mat-body">
+            <div class="mat-top"><span class="tag green">选项</span><span class="mat-name">刷写选项与高级模式</span></div>
+            <div class="opt-row">
+              <label class="check"><input type="checkbox" id="downloadBackup" checked data-lock><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>刷写后下载原厂备份到电脑</label>
+              <label class="check"><input type="checkbox" id="reboot" data-lock><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>刷写成功后自动重启</label>
+              <label class="check"><input type="checkbox" id="customMode" data-lock><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>自定义安装器模式（未知机型）</label>
+            </div>
+            <div class="mat-sub" style="margin-top:2px">未知机型请选择本地安装器并勾选自定义模式：将强制 --force-board，仍由安装器 --check 校验分区与布局后才允许刷写</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card log-card">
+        <div class="log-head">
+          <div class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></svg>
+            运行日志
+          </div>
+          <div class="log-tools">
+            <button id="logCopy" type="button">复制</button>
+            <button id="logExport" type="button">导出</button>
+            <button id="logClear" type="button">清空</button>
+          </div>
+        </div>
+        <div class="console" id="console"><div class="empty">等待日志输出…</div></div>
+      </section>
+
+      <footer class="footer">
+        <div class="footer-left">
+          <button class="btn ghost" id="btnDetect" type="button" data-lock>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            自动检测型号
+          </button>
+          <button class="btn amber" id="btnStockFlash" type="button" data-lock>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 20h18L12 3Z"/><path d="M12 9v5"/><path d="M12 17h.01"/></svg>
+            原厂固件刷 U-Boot
+          </button>
+          <button class="btn ghost" id="btnCheck" type="button" data-lock>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11 12 14 20 6"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>
+            只读体检
+          </button>
+          <button class="btn ghost danger" id="btnUninstall" type="button" data-lock>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/></svg>
+            卸载 / 还原
+          </button>
+        </div>
+        <div class="footer-right">
+          <button class="btn primary" id="btnOneClick" type="button" data-lock>
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.2 2.2 4.6 13.7c-.3.4 0 .9.5.9h5.3l-1 6.9c-.1.6.7.9 1.1.4l8.9-11.7c.3-.4 0-.9-.5-.9h-5.4l1.1-6.7c.1-.6-.8-1-1.4-.4Z"/></svg>
+            <span id="btnOneClickText">一键刷入 U-Boot</span>
+          </button>
+        </div>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<input type="file" id="filePicker" style="display:none">
+<div class="modal-mask" id="modalMask"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+'use strict';
+
+/* ============================================================
+   Helpers
+   ============================================================ */
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+const ICON_MODAL = {
+  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>',
+  warning: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.8 19h18.4L12 3Z"/><path d="M12 9v4.5"/><path d="M12 16.5h.01"/></svg>',
+  error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>',
+  question: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.8 2.8 0 0 1 5.4 1c0 1.8-2.6 2.2-2.6 4"/><path d="M12 17h.01"/></svg>'
+};
+
+let S = {
+  addr:'192.168.1.1', port:'22', user:'root', pass:'', noPass:false, passReadOnly:false,
+  connMode:'ssh', connHint:'当前：SSH（端口 22，加密）', telnetStock:false,
+  manualIdx:0, customMode:false, downloadBackup:true, reboot:false,
+  installerSource:'当前：内置 zwrt-uboot 165827ec（30 款机型）',
+  status:'等待连接设备…', detail:'未检测。点击“自动检测型号”或直接点击“一键刷入 U-Boot”。',
+  statusKind:'gray', detailKind:'gray', progress:0, busy:false
+};
+let BOARDS = [];
+let VERSION = 'v1.0.25', BUILD = '165827ec';
+let INITIALIZED = false;
+let LOG_LINES = [];
+let MODEL_BOARD = '';
+let activeDialog = null;
+
+/* flow state for the left sidebar */
+let run = { done: 1, active: 2, error: false, success: false };
+let timer = { start: 0, last: -1, handle: null };
+
+const STEPS = [
+  { t:'安装器就绪', s:'内置 / 本地 / 远程安装器' },
+  { t:'连接设备',   s:'SSH 或 Telnet 连接路由器' },
+  { t:'设备校验',   s:'匹配机型与 boot 分区' },
+  { t:'写入 U-Boot', s:'Slot B → Slot A → Env' },
+  { t:'校验与收尾', s:'回读校验、备份与重启' }
+];
+
+/* ============================================================
+   Bridge
+   ============================================================ */
+function hasBridge(){ return typeof window.goCall === 'function'; }
+
+async function post(action, extra){
+  const payload = Object.assign({ action: action, form: collectForm() }, extra || {});
+  if (!hasBridge()) return 'ok';
+  try {
+    return await window.goCall('raw', JSON.stringify(payload));
+  } catch (e) {
+    console.error('bridge error', e);
+    return '';
+  }
+}
+
+let syncTimer = null;
+function scheduleSync(){
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { post('form', {}); }, 90);
+}
+
+function collectForm(){
+  return {
+    addr: $('addr').value,
+    port: $('port').value,
+    user: $('user').value,
+    pass: $('pass').value,
+    noPass: $('noPass').checked,
+    manualIdx: parseInt($('manualBoard').value || '0', 10) || 0,
+    customMode: $('customMode').checked,
+    downloadBackup: $('downloadBackup').checked,
+    reboot: $('reboot').checked
+  };
+}
+
+/* ============================================================
+   State application
+   ============================================================ */
+function applyState(initial){
+  setInput('addr', S.addr, initial);
+  setInput('port', S.port, initial);
+  setInput('user', S.user, initial);
+  if (initial || document.activeElement !== $('pass')) {
+    $('pass').value = S.pass == null ? '' : S.pass;
+  }
+  $('pass').disabled = !!S.passReadOnly || !!S.busy;
+  $('noPass').checked = !!S.noPass;
+  $('noPassWrap').classList.toggle('disabled', !!S.busy);
+  $('customMode').checked = !!S.customMode;
+  $('downloadBackup').checked = !!S.downloadBackup;
+  $('reboot').checked = !!S.reboot;
+  const sel = $('manualBoard');
+  if (sel.options.length && S.manualIdx <= sel.options.length - 1) sel.value = String(S.manualIdx || 0);
+  applyConn();
+  renderInstaller();
+  applyBusy();
+  updateSide();
+  updateHero();
+  deriveStepsFromState();
+  renderSteps();
+}
+
+function setInput(id, val, force){
+  const el = $(id);
+  if (!el) return;
+  if (!force && document.activeElement === el) return;
+  if (el.value !== (val == null ? '' : val)) el.value = val == null ? '' : val;
+}
+
+function applyConn(){
+  document.querySelectorAll('#segMode button').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === S.connMode);
+  });
+  $('connHint').textContent = S.connHint || (S.connMode === 'telnet' ? '当前：Telnet（端口 23，明文，仅限可信局域网）' : '当前：SSH（端口 22，加密）');
+}
+
+function applyBusy(){
+  document.querySelectorAll('[data-lock]').forEach(el => { el.disabled = !!S.busy; });
+  if (S.busy) {
+    $('pass').disabled = true;
+  } else {
+    $('pass').disabled = !!S.passReadOnly;
+  }
+  const txt = $('btnOneClickText');
+  txt.textContent = S.busy ? '正在执行…' : '一键刷入 U-Boot';
+}
+
+function renderInstaller(){
+  const text = S.installerSource || '';
+  let tag = '内置', cls = 'blue', title = text, sub = text;
+  if (text.startsWith('当前：远程')) {
+    tag = '远程'; cls = 'purple';
+    title = text.replace(/^当前：/, '');
+    sub = '已从 GitHub 最新 Release 获取并核对 SHA256SUMS · 仅影响本次运行';
+  } else if (text.startsWith('当前：本地')) {
+    tag = '本地'; cls = 'amber';
+    title = text.replace(/^当前：/, '');
+    sub = '本地安装器仅影响本次运行 · 刷写前仍由安装器 --check 校验设备';
+  } else if (text.startsWith('当前：内置')) {
+    tag = '内置'; cls = 'blue';
+    title = text.replace(/^当前：内置\s*/, '');
+    sub = text;
+  }
+  const tagEl = $('instTag');
+  tagEl.textContent = tag;
+  tagEl.className = 'tag ' + cls;
+  $('instName').textContent = title || '安装器';
+  $('instSub').textContent = sub;
+}
+
+/* ============================================================
+   Sidebar / steps
+   ============================================================ */
+function fmtDuration(sec){
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  return (h > 0 ? String(h).padStart(2,'0') + ':' : '') + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+}
+
+function startTimer(){
+  if (timer.handle) clearInterval(timer.handle);
+  timer.start = Date.now();
+  timer.last = -1;
+  updateTimer();
+  timer.handle = setInterval(updateTimer, 250);
+}
+function stopTimer(){
+  if (timer.handle) { clearInterval(timer.handle); timer.handle = null; }
+  if (timer.start) {
+    timer.last = Math.round((Date.now() - timer.start) / 1000);
+    timer.start = 0;
+  }
+  updateTimer();
+}
+function updateTimer(){
+  const el = $('elapsed');
+  if (S.busy && timer.start) {
+    el.textContent = '耗时 ' + fmtDuration((Date.now() - timer.start) / 1000);
+  } else if (timer.last >= 0) {
+    el.textContent = '耗时 ' + fmtDuration(timer.last);
+  } else {
+    el.textContent = '就绪';
+  }
+}
+
+function resetRun(){
+  run = { done: 1, active: 2, error: false, success: false };
+}
+
+function onStatus(text, kind){
+  S.status = text || '';
+  S.statusKind = kind || 'gray';
+  const t = S.status;
+  if (kind === 'red' || t.startsWith('失败')) {
+    run.error = true;
+    if (run.active <= 0) run.active = Math.min(5, Math.max(1, run.done + 1));
+    if (S.busy) run.active = Math.max(run.active, 2);
+  } else if (t.startsWith('刷写成功：') || t.startsWith('卸载/还原成功：')) {
+    run.done = 5; run.active = 0; run.success = true; run.error = false;
+  } else if (t.startsWith('刷写成功，正在下载')) {
+    run.done = Math.max(run.done, 4); run.active = 5; run.error = false;
+  } else if (t.startsWith('只读体检通过，正在刷入')) {
+    run.done = Math.max(run.done, 3); run.active = 4; run.error = false;
+  } else if (t.startsWith('正在上传安装器')) {
+    run.done = Math.max(run.done, 3); run.active = 4; run.error = false;
+  } else if (t.startsWith('只读体检通过：')) {
+    run.done = Math.max(run.done, 3); run.active = 0; run.error = false;
+  } else if (t.startsWith('型号校验通过') || t.startsWith('未知机型 ·') || t.startsWith('型号已识别')) {
+    run.done = Math.max(run.done, 3);
+    if (!t.startsWith('型号已识别')) run.active = 0;
+    else run.active = 0;
+    run.error = false;
+  } else if (t.startsWith('上传测试通过')) {
+    run.done = Math.max(run.done, 2); run.active = 0; run.error = false;
+  } else if (t.startsWith('仅测试上传')) {
+    run.done = 1; run.active = 2; run.error = false;
+  } else if (t.startsWith('正在连接')) {
+    run.done = Math.max(run.done, 1); run.active = 2; run.error = false;
+  } else if (t.startsWith('正在查询 GitHub')) {
+    run.done = Math.max(run.done, 1); run.active = 2; run.error = false;
+  } else if (t.startsWith('已取消') || t.startsWith('原厂固件模式：请先手动选择机型')) {
+    run.active = 0; run.error = false;
+  } else if (t.startsWith('远程安装器已启用') || t.startsWith('已选择本地安装器') || t.startsWith('已恢复内置安装器')) {
+    run.done = Math.max(run.done, 1); run.active = 2; run.error = false;
+    if (!S.busy) run.active = 0;
+  }
+  maybeExtractModel(t);
+}
+
+function deriveStepsFromState(){
+  if (!INITIALIZED) return;
+  const t = S.status || '';
+  if (!S.busy) {
+    if (!run.error && run.active > 0 && run.done >= 1 && t.startsWith('等待连接')) {
+      run.active = 2;
+    }
+  }
+}
+
+function renderSteps(){
+  const ol = $('steps');
+  const busy = !!S.busy;
+  const html = STEPS.map((st, i) => {
+    const n = i + 1;
+    let cls = 'pending';
+    if (n <= run.done) cls = 'done';
+    if (run.error && n === run.active) cls = 'error';
+    else if (n === run.active && (busy || n === 2)) cls = 'active';
+    if (cls === 'active' && busy) cls += ' busy-anim';
+    const orb = cls.includes('done')
+      ? ICON_CHECK + '<span class="num" style="display:none">' + n + '</span>'
+      : (cls.includes('error') ? '!' : '<span class="num">' + n + '</span>');
+    return '<li class="step ' + cls + '"><span class="orb">' + orb + '</span><div><div class="stitle">' + esc(st.t) + '</div><div class="ssub">' + esc(st.s) + '</div></div></li>';
+  }).join('');
+  ol.innerHTML = html;
+}
+
+function maybeExtractModel(text){
+  let m = text.match(/^型号校验通过：(.+?)（/);
+  if (!m) m = text.match(/^刷写成功：(.+)$/);
+  if (!m) m = text.match(/^只读体检通过：(.+)$/);
+  if (!m) m = text.match(/^未知机型 · 自定义安装器模式：(.+)$/);
+  if (m) MODEL_BOARD = m[1].trim();
+}
+
+function updateSide(){
+  const dot = $('sdot'), st = $('sstate');
+  let stateText = '等待连接', dotCls = 'dot';
+  if (S.busy) {
+    stateText = '执行中'; dotCls = 'dot busy';
+  } else if (S.statusKind === 'red' || run.error) {
+    stateText = '操作失败'; dotCls = 'dot err';
+  } else if (run.success || (S.statusKind === 'green' && S.progress >= 100)) {
+    stateText = '已完成'; dotCls = 'dot ok';
+  } else if (S.statusKind === 'green') {
+    stateText = '设备已响应'; dotCls = 'dot ok';
+  } else if (S.statusKind === 'blue' && S.progress > 0) {
+    stateText = '已连接'; dotCls = 'dot ok';
+  }
+  dot.className = dotCls;
+  st.textContent = stateText;
+
+  $('saddr').textContent = (S.addr || '192.168.1.1') + ':' + (S.port || '22');
+
+  const mode = $('smode');
+  if (S.connMode === 'telnet') {
+    mode.textContent = 'Telnet 明文'; mode.className = 'chip amber';
+  } else {
+    mode.textContent = 'SSH 加密'; mode.className = 'chip blue';
+  }
+  $('sstock').style.display = S.telnetStock ? '' : 'none';
+
+  const bEl = $('sboard');
+  let boardText = '';
+  if (MODEL_BOARD) boardText = MODEL_BOARD;
+  else if (S.manualIdx > 0 && BOARDS[S.manualIdx - 1]) boardText = BOARDS[S.manualIdx - 1].slug;
+  if (boardText) {
+    bEl.textContent = '机型：' + boardText;
+    bEl.style.display = '';
+  } else {
+    bEl.style.display = 'none';
+  }
+}
+
+/* ============================================================
+   Hero
+   ============================================================ */
+function hexColorForKind(kind){
+  if (kind === 'green') return '#5ee9a5';
+  if (kind === 'red') return '#fb8fa0';
+  if (kind === 'orange') return '#fcd34d';
+  if (kind === 'blue') return '#bcd4ff';
+  return '#eef4ff';
+}
+
+function heroTitleInfo(){
+  const t = S.status || '';
+  if (!S.busy && (run.success || t.startsWith('刷写成功：'))) {
+    let m = t.match(/^刷写成功：(.+)$/);
+    return { text: m ? ('刷机完成 · ' + m[1] + ' 已刷入 U-Boot') : '刷机完成 · U-Boot 已刷入', cls: 'green' };
+  }
+  if (!S.busy && t.startsWith('只读体检通过：')) {
+    let m = t.match(/^只读体检通过：(.+)$/);
+    return { text: '体检通过 · ' + (m ? m[1] : '设备'), cls: 'green' };
+  }
+  if (!S.busy && t.startsWith('卸载/还原成功：')) {
+    let m = t.match(/^卸载\/还原成功：(.+)$/);
+    return { text: '还原成功 · ' + (m ? m[1] : '设备'), cls: 'green' };
+  }
+  if (!S.busy && t.startsWith('上传测试通过')) {
+    return { text: '上传测试通过 · 未写入设备', cls: 'green' };
+  }
+  if (!S.busy && (t.startsWith('已取消') || t.startsWith('原厂固件模式：请先手动选择机型'))) {
+    return { text: t, cls: 'orange' };
+  }
+  if (!S.busy && (S.statusKind === 'red' || run.error)) {
+    return { text: t || '操作失败', cls: 'red' };
+  }
+  if (t.startsWith('等待连接设备')) return { text: '等待连接设备', cls: '' };
+  return { text: t || '等待连接设备', cls: S.statusKind === 'blue' ? 'blue' : (S.statusKind === 'green' ? 'green' : (S.statusKind === 'red' ? 'red' : (S.statusKind === 'orange' ? 'orange' : ''))) };
+}
+
+function updateHero(){
+  const hi = heroTitleInfo();
+  const tEl = $('heroTitle');
+  tEl.textContent = hi.text;
+  tEl.className = 'hero-title' + (hi.cls ? ' ' + hi.cls : '');
+  tEl.title = hi.text;
+
+  const pct = Math.max(0, Math.min(100, S.progress || 0));
+  const pctEl = $('pct');
+  pctEl.textContent = pct + '%';
+  let pc = 'pct';
+  if (pct === 0 && !S.busy && !run.success) pc += ' idle';
+  if (S.statusKind === 'red' || run.error) pc += ' err';
+  pctEl.className = pc;
+
+  const fill = $('progFill');
+  fill.style.width = pct + '%';
+  fill.className = 'progress-fill' + ((pct === 0 && !S.busy && !run.success) ? ' idle' : (S.statusKind === 'red' || run.error ? ' err' : ''));
+
+  const dEl = $('heroDetail');
+  dEl.textContent = S.detail || '';
+  dEl.title = S.detail || '';
+  $('connHint').textContent = S.connHint || '';
+  updateTimer();
+}
+
+/* ============================================================
+   Log console
+   ============================================================ */
+function nowTs(){
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function classifyLog(line){
+  if (/^\[失败\]|^失败：|\[严重错误\]|panic|ERROR/i.test(line)) return 'err';
+  if (/^\[警告\]|⚠|警告|提示：/.test(line)) return 'warn';
+  if (/成功|\[UPLOAD TEST PASS\]|\[CHECK PASS\]|DONE!|已刷入|通过/.test(line)) return 'ok';
+  if (/^===/.test(line)) return 'head';
+  if (/^\s*$/.test(line)) return 'dim';
+  return '';
+}
+
+function renderLogLine(line, ts){
+  const cls = classifyLog(line);
+  return '<div class="line ' + cls + '"><span class="ts">' + esc(ts) + '</span>' + (esc(line) || ' ') + '</div>';
+}
+
+function addLog(line){
+  line = String(line == null ? '' : line).replace(/\r?\n$/, '');
+  const ts = nowTs();
+  LOG_LINES.push({ ts: ts, line: line });
+  if (LOG_LINES.length > 3000) LOG_LINES.splice(0, LOG_LINES.length - 3000);
+  const box = $('console');
+  const empty = box.querySelector('.empty');
+  if (empty) empty.remove();
+  const div = document.createElement('div');
+  div.innerHTML = renderLogLine(line, ts);
+  box.appendChild(div.firstChild);
+  while (box.children.length > 900) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderAllLogs(){
+  const box = $('console');
+  if (!LOG_LINES.length) {
+    box.innerHTML = '<div class="empty">等待日志输出…</div>';
+    return;
+  }
+  box.innerHTML = LOG_LINES.map(x => renderLogLine(x.line, x.ts)).join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+function plainLogText(){
+  return LOG_LINES.map(x => '[' + x.ts + '] ' + x.line).join('\r\n');
+}
+
+function toast(msg){
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+async function copyLog(){
+  const text = plainLogText();
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    toast('运行日志已复制到剪贴板');
+  } catch (e) {
+    toast('复制失败，请使用「导出」保存日志');
+  }
+}
+
+function exportLog(){
+  const blob = new Blob(['\ufeff' + plainLogText()], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  a.href = url;
+  a.download = 'zwrt-uboot-oneclick-' + d.getFullYear() + p(d.getMonth()+1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.log';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast('运行日志已导出');
+}
+
+function clearLog(){
+  LOG_LINES = [];
+  renderAllLogs();
+  toast('日志面板已清空（不影响磁盘 trace 日志）');
+}
+
+/* ============================================================
+   Modal
+   ============================================================ */
+function closeModal(){
+  const mask = $('modalMask');
+  mask.classList.remove('show');
+  mask.innerHTML = '';
+}
+
+function openModal(opts){
+  const mask = $('modalMask');
+  const kind = opts.kind || 'info';
+  const wide = opts.wide ? ' wide' : '';
+  const buttons = (opts.buttons || []).map((b, i) => {
+    let cls = 'btn';
+    if (b.primary) cls += (b.tone === 'danger' ? ' modal-danger' : ' modal-ok');
+    else cls += ' modal-cancel';
+    return '<button type="button" class="' + cls + '" data-bi="' + i + '">' + esc(b.label) + '</button>';
+  }).join('');
+  const body = opts.html
+    ? '<div class="modal-body html">' + opts.html + '</div>'
+    : '<div class="modal-body">' + esc(opts.text || '') + '</div>';
+  mask.innerHTML =
+    '<div class="modal' + wide + '" role="dialog" aria-modal="true">' +
+      '<div class="modal-head">' +
+        '<div class="modal-icon ' + kind + '">' + (ICON_MODAL[kind] || ICON_MODAL.info) + '</div>' +
+        '<div class="modal-title">' + esc(opts.title || '') + '</div>' +
+      '</div>' + body +
+      (buttons ? '<div class="modal-foot">' + buttons + '</div>' : '') +
+    '</div>';
+  mask.classList.add('show');
+  const btnEls = Array.from(mask.querySelectorAll('.modal-foot button'));
+  btnEls.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const b = opts.buttons[parseInt(btn.dataset.bi, 10)];
+      if (opts.onClose) opts.onClose();
+      closeModal();
+      if (b && b.onClick) b.onClick();
+    });
+  });
+  if (opts.afterRender) opts.afterRender(mask);
+  return btnEls;
+}
+
+function showHostDialog(ev){
+  activeDialog = ev;
+  const buttons = (ev.buttons || []).map(b => Object.assign({}, b));
+  openModal({
+    title: ev.title,
+    text: ev.body,
+    kind: ev.kind || 'info',
+    buttons: buttons,
+    onClose: () => { activeDialog = null; },
+    afterRender: (mask) => {
+      // replace click handlers for dialog result delivery
+    }
+  });
+  // Re-bind buttons with dialog response handling
+  const mask = $('modalMask');
+  const btnEls = Array.from(mask.querySelectorAll('.modal-foot button'));
+  btnEls.forEach((btn, idx) => {
+    const fresh = btn.cloneNode(true);
+    btn.parentNode.replaceChild(fresh, btn);
+    fresh.addEventListener('click', () => {
+      const choice = buttons[idx] ? buttons[idx].id : 'ok';
+      const id = ev.id;
+      closeModal();
+      activeDialog = null;
+      if (hasBridge()) {
+        window.goCall('raw', JSON.stringify({ action: 'dialogResult', dialogId: id, choice: choice }));
+      }
+    });
+  });
+  mask.classList.toggle('show', true);
+}
+
+function modalEscapeChoice(){
+  if (!activeDialog) { closeModal(); return; }
+  const btns = activeDialog.buttons || [];
+  const cancel = btns.find(b => b.id === 'cancel');
+  if (cancel) return cancel.id;
+  const first = btns[0];
+  return first ? first.id : 'ok';
+}
+
+/* ============================================================
+   Static modals
+   ============================================================ */
+function openModelsModal(){
+  const rows = BOARDS.map((b, i) =>
+    '<tr data-q="' + esc((b.slug + ' ' + b.model + ' ' + b.soc).toLowerCase()) + '">' +
+      '<td class="muted">' + (i + 1) + '</td>' +
+      '<td class="mono">' + esc(b.slug) + '</td>' +
+      '<td>' + esc(b.model) + '</td>' +
+      '<td class="muted">' + esc(b.soc) + '</td>' +
+      '<td class="muted">' + (b.mtd1KB ? (b.mtd1KB + ' KiB') : '—') + '</td>' +
+    '</tr>').join('');
+  const html =
+    '<input class="models-search" id="modelsSearch" placeholder="搜索机型 slug / 型号 / SoC…" autocomplete="off">' +
+    '<div class="models-wrap"><table class="models-table">' +
+      '<thead><tr><th>#</th><th>机型标识 (slug)</th><th>型号</th><th>SoC</th><th>boot 分区</th></tr></thead>' +
+      '<tbody id="modelsBody">' + rows + '</tbody>' +
+    '</table></div>' +
+    '<div style="margin-top:10px;color:#7488a8;font-size:11.5px;line-height:1.65">自动校验依据：/proc/device-tree/compatible、DT model、/tmp/sysinfo/model、ubus system board、/proc/mtd。仅 g100s_17n3 默认不允许一键刷入（仅 TTL 纯内存测试）。未知机型请选择本地 ARM64 安装器并勾选“自定义安装器模式”，工具会强制 --force-board，刷写前仍由安装器 --check 校验分区布局。</div>';
+  openModal({
+    title: '支持的 ZWRT U-Boot 机型（' + BOARDS.length + ' 款）',
+    kind: 'info',
+    wide: true,
+    html: html,
+    buttons: [{ label: '关闭', id: 'close' }],
+    afterRender: () => {
+      const input = $('modelsSearch');
+      if (input) input.addEventListener('input', () => {
+        const q = input.value.trim().toLowerCase();
+        document.querySelectorAll('#modelsBody tr').forEach(tr => {
+          tr.style.display = (!q || (tr.dataset.q || '').includes(q)) ? '' : 'none';
+        });
+      });
+    }
+  });
+}
+
+function openHelpModal(){
+  const html =
+    '<div class="help-grid">' +
+      '<div class="k">1 · 连接</div><div>默认使用 <b>SSH（端口 22，加密）</b>；也可切换 Telnet（明文，仅限可信局域网）。切换到 Telnet 时会询问设备是否为原厂固件，选择“是”后必须在“原厂固件模式机型”下拉框手动选择与设备一致的机型。</div>' +
+      '<div class="k">2 · 安装器</div><div>默认使用内嵌 zwrt-uboot ' + esc(BUILD) + ' 的 ' + BOARDS.length + ' 款单文件安装器。可点击“选择本地安装器…”使用已下载的 ARM64 安装器，或点击“远程获取最新”按目标机型从 GitHub 最新 Release 下载并核对 SHA256SUMS；覆盖仅影响本次运行，可随时“恢复内置”。</div>' +
+      '<div class="k">3 · 检测</div><div>点击“自动检测型号”只做连接与只读识别；点击“一键刷入 U-Boot”会先校验机型、架构与 boot 分区，再弹出确认后执行完整刷写流程。</div>' +
+      '<div class="k">4 · 刷写</div><div>上传安装器并校验 SHA256 → <code>--check</code> 只读体检 → 仅在 boot 只读时自动加载 mtd-rw → 写入 Slot B → Slot A → Env，并逐分区回读校验 → 按需下载原厂引导备份、自动重启。</div>' +
+      '<div class="k">5 · 排查</div><div>原厂固件可点击“原厂固件刷 U-Boot”；只读取证可点击“只读体检”；卸载/还原会擦除 Slot A/B 并恢复原厂 bootcmd。Telnet 传输出问题时可用“仅测试上传”验证链路（不写分区）。</div>' +
+    '</div>' +
+    '<div class="help-tip">⚠ 刷机有风险：请保持路由器供电稳定并使用有线连接。工具不会改动原厂 Stage-1/Stage-2，默认不自动重启设备；写入前请务必确认机型、boot 分区大小与安装器完全匹配。</div>' +
+    '<div style="margin-top:12px;color:#7488a8;font-size:11.5px;line-height:1.7">特别致谢：禹城西 — 提供原厂上传思路。日志默认保存在程序目录 zwrt-flasher-trace.log（排查用）与本面板中，可随时复制或导出。</div>';
+  openModal({
+    title: '使用说明',
+    kind: 'info',
+    wide: true,
+    html: html,
+    buttons: [{ label: '我知道了', id: 'close' }]
+  });
+}
+
+/* ============================================================
+   Host events
+   ============================================================ */
+window.__hostEmit = function(ev){
+  if (!ev || !ev.type) return;
+  switch (ev.type) {
+    case 'init': {
+      S = Object.assign(S, ev.state || {});
+      BOARDS = ev.boards || [];
+      VERSION = ev.version || VERSION;
+      BUILD = ev.buildCommit || BUILD;
+      INITIALIZED = true;
+      $('verChip').textContent = VERSION;
+      $('modelCount').textContent = String(BOARDS.length);
+      $('footNote').innerHTML = '内嵌 zwrt-uboot ' + esc(BUILD) + ' · ' + BOARDS.length + ' 款机型<br>特别致谢 禹城西 · Windows x64 · ' + esc(VERSION);
+      rebuildBoardSelect();
+      LOG_LINES = [];
+      (ev.logs || []).forEach(line => {
+        const clean = String(line == null ? '' : line).replace(/\r?\n$/, '');
+        LOG_LINES.push({ ts: nowTs(), line: clean });
+      });
+      renderAllLogs();
+      run = { done: 1, active: 2, error: false, success: false };
+      onStatus(S.status || '', S.statusKind || 'gray');
+      if (S.busy) {
+        if (S.progress >= 85 && run.done >= 3 && !run.success) { run.done = 4; run.active = 5; }
+      } else if (!run.success && !run.error && run.active > 0 && !(S.status || '').startsWith('等待连接')) {
+        run.active = 0;
+      }
+      applyState(true);
+      renderSteps();
+      if (S.busy) startTimer();
+      break;
+    }
+    case 'state':
+      S = Object.assign(S, ev.state || {});
+      applyState(false);
+      break;
+    case 'installer':
+      S.installerSource = ev.text || '';
+      renderInstaller();
+      if (S.statusKind === 'blue' || S.statusKind === 'green') { /* keep flow */ }
+      break;
+    case 'status':
+      onStatus(ev.text || '', ev.kind || 'gray');
+      updateSide();
+      updateHero();
+      renderSteps();
+      break;
+    case 'detail':
+      S.detail = ev.text || '';
+      S.detailKind = ev.kind || 'gray';
+      updateHero();
+      break;
+    case 'progress':
+      S.progress = Math.max(0, Math.min(100, ev.value || 0));
+      if (S.busy) {
+        if (S.progress >= 85 && run.active < 5 && run.done >= 3 && !run.success) {
+          run.done = Math.max(run.done, 4);
+          run.active = 5;
+        } else if (S.progress >= 20 && run.done < 3 && !run.error) {
+          // still connecting/detecting
+        }
+      }
+      updateHero();
+      renderSteps();
+      break;
+    case 'log':
+      addLog(ev.line || '');
+      break;
+    case 'busy':
+      S.busy = !!ev.busy;
+      if (S.busy) {
+        resetRun();
+        startTimer();
+      } else {
+        if (run.active > 0 && !run.error && !run.success) {
+          run.active = 0;
+        }
+        stopTimer();
+      }
+      applyBusy();
+      updateSide();
+      updateHero();
+      renderSteps();
+      break;
+    case 'dialog':
+      showHostDialog(ev);
+      break;
+  }
+};
+
+/* ============================================================
+   Board select & DOM wiring
+   ============================================================ */
+function rebuildBoardSelect(){
+  const sel = $('manualBoard');
+  sel.innerHTML = '';
+  const o0 = document.createElement('option');
+  o0.value = '0'; o0.textContent = '自动识别（推荐）';
+  sel.appendChild(o0);
+  BOARDS.forEach((b, i) => {
+    const o = document.createElement('option');
+    o.value = String(i + 1);
+    o.textContent = b.slug + ' — ' + b.model;
+    sel.appendChild(o);
+  });
+  sel.value = String(S.manualIdx || 0);
+}
+
+function initDom(){
+  renderSteps();
+
+  // live side card updates on input
+  ['addr', 'port'].forEach(id => $(id).addEventListener('input', () => {
+    $('saddr').textContent = ($('addr').value || '192.168.1.1') + ':' + ($('port').value || '22');
+    scheduleSync();
+  }));
+  ['user', 'pass'].forEach(id => $(id).addEventListener('input', scheduleSync));
+
+  $('noPass').addEventListener('change', () => {
+    scheduleSync();
+    post('noPass', {});
+  });
+  $('manualBoard').addEventListener('change', () => {
+    S.manualIdx = parseInt($('manualBoard').value || '0', 10) || 0;
+    scheduleSync();
+    updateSide();
+  });
+  $('customMode').addEventListener('change', () => {
+    S.customMode = $('customMode').checked;
+    scheduleSync();
+  });
+  $('downloadBackup').addEventListener('change', () => { S.downloadBackup = $('downloadBackup').checked; scheduleSync(); });
+  $('reboot').addEventListener('change', () => { S.reboot = $('reboot').checked; scheduleSync(); });
+
+  document.querySelectorAll('#segMode button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (S.busy) return;
+      const mode = btn.dataset.mode;
+      if (mode === 'ssh') post('selectSSH', {});
+      else post('selectTelnet', {});
+    });
+  });
+
+  $('btnTransfer').addEventListener('click', () => post('transfer', {}));
+  $('btnDetect').addEventListener('click', () => post('detect', {}));
+  $('btnOneClick').addEventListener('click', () => post('oneClick', {}));
+  $('btnStockFlash').addEventListener('click', () => post('stockFlash', {}));
+  $('btnCheck').addEventListener('click', () => post('checkOnly', {}));
+  $('btnUninstall').addEventListener('click', () => post('uninstall', {}));
+  $('btnRemote').addEventListener('click', () => post('remoteInstaller', {}));
+  $('btnBuiltin').addEventListener('click', () => post('builtinInstaller', {}));
+  $('btnModels').addEventListener('click', openModelsModal);
+  $('btnHelp').addEventListener('click', openHelpModal);
+  const topbar = document.querySelector('.topbar');
+  if (topbar) {
+    topbar.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !hasBridge()) return;
+      if (e.target.closest('button, a, input, select, .win-btns')) return;
+      e.preventDefault();
+      window.goCall('raw', JSON.stringify({ action: 'winDrag' })).catch(() => {});
+    });
+  }
+  $('btnWinMin').addEventListener('click', () => {
+    if (hasBridge()) window.goCall('raw', JSON.stringify({ action: 'winMin' })).catch(() => {});
+  });
+  $('btnWinClose').addEventListener('click', () => {
+    if (hasBridge()) window.goCall('raw', JSON.stringify({ action: 'winClose' })).catch(() => {});
+  });
+  $('logCopy').addEventListener('click', copyLog);
+  $('logExport').addEventListener('click', exportLog);
+  $('logClear').addEventListener('click', clearLog);
+
+  $('btnLocal').addEventListener('click', () => {
+    if (S.busy) return;
+    const fp = $('filePicker');
+    fp.value = '';
+    fp.click();
+  });
+  $('filePicker').addEventListener('change', async () => {
+    const f = $('filePicker').files && $('filePicker').files[0];
+    if (!f) return;
+    if (f.size > 64 * 1024 * 1024) { toast('安装器文件超过 64 MiB 上限'); return; }
+    try {
+      const buf = await f.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      const b64 = btoa(bin);
+      toast('正在校验本地安装器…');
+      post('localInstaller', { filename: f.name, data: b64 });
+    } catch (e) {
+      toast('读取本地文件失败：' + e);
+    }
+  });
+
+  $('modalMask').addEventListener('click', (e) => {
+    if (e.target !== $('modalMask')) return;
+    if (activeDialog) {
+      const btns = activeDialog.buttons || [];
+      const cancel = btns.find(b => b.id === 'cancel');
+      if (cancel) {
+        const id = activeDialog.id;
+        closeModal(); activeDialog = null;
+        if (hasBridge()) window.goCall('raw', JSON.stringify({ action: 'dialogResult', dialogId: id, choice: cancel.id }));
+      }
+    } else {
+      closeModal();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const mask = $('modalMask');
+    if (!mask.classList.contains('show')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (activeDialog) {
+        const id = activeDialog.id;
+        const choice = modalEscapeChoice();
+        closeModal(); activeDialog = null;
+        if (hasBridge()) window.goCall('raw', JSON.stringify({ action: 'dialogResult', dialogId: id, choice: choice }));
+      } else {
+        closeModal();
+      }
+    } else if (e.key === 'Enter') {
+      const primary = mask.querySelector('.modal-foot button.modal-ok, .modal-foot button.modal-danger');
+      if (primary) { e.preventDefault(); primary.click(); }
+    }
+  });
+}
+
+/* ============================================================
+   Boot
+   ============================================================ */
+const DESIGN_W = 1200, DESIGN_H = 880;
+function fitUI(){
+  const app = document.querySelector('.app');
+  if (!app) return;
+  const iw = window.innerWidth || DESIGN_W;
+  const ih = window.innerHeight || DESIGN_H;
+  const z = Math.min(1, iw / DESIGN_W, ih / DESIGN_H);
+  const left = Math.max(0, (iw - DESIGN_W * z) / 2);
+  const top = Math.max(0, (ih - DESIGN_H * z) / 2);
+  app.style.transform = 'translate(' + left + 'px,' + top + 'px) scale(' + z + ')';
+}
+function boot(){
+  fitUI();
+  window.addEventListener('resize', fitUI);
+  initDom();
+  if (hasBridge()) {
+    post('diag', { diag: window.innerWidth + 'x' + window.innerHeight + '@' + (window.devicePixelRatio || 1) });
+    window.goCall('raw', JSON.stringify({ action: 'ready', form: collectForm() })).catch(err => console.error(err));
+  } else {
+    // Browser preview mode (design preview only)
+    const demoBoards = [
+      {slug:'g7615av5', model:'ZTE G7615AV5', soc:'ZX279133', mtd1KB:1024},
+      {slug:'g7615v2', model:'ZTE G7615 V2', soc:'ZX279133', mtd1KB:1024},
+      {slug:'f7005mv3', model:'ZTE F7005MV3', soc:'ZX279133', mtd1KB:1024},
+      {slug:'sg350h', model:'ZTE SG350H', soc:'ZX279133', mtd1KB:1024}
+    ];
+    const params = new URLSearchParams(location.search);
+    window.__hostEmit({
+      type:'init', state: Object.assign({}, S, {
+        progress: params.has('done') ? 100 : 42,
+        status: params.has('done') ? '刷写成功：ZTE G7615AV5' : '只读体检通过，正在刷入 ZWRT U-Boot…',
+        detail: params.has('done') ? 'ZWRT U-Boot 安装完成，Slot B / Slot A / Env 与全分区回读校验均通过。' : '正在写入 Slot B → Slot A → Env 并回读校验，请勿断电…',
+        statusKind: params.has('done') ? 'green' : 'blue',
+        busy: !params.has('done'),
+        installerSource:'当前：内置 zwrt-uboot 165827ec（30 款机型）'
+      }), logs: [
+        '=== 一键刷入流程：连接 192.168.1.1:22（SSH） ===',
+        'SSH 连接成功，读取设备信息…',
+        '归档         : ZTE G7615AV5（g7615av5，ZX279133）',
+        'boot 分区    : mtd1，1024 KiB（机型期望 1024 KiB，校验一致）',
+        '安装器       : 内置 zwrt-uboot 165827ec（g7615av5）',
+        '[CHECK PASS] 只读体检通过，开始写入 Slot B → Slot A → Env',
+        '正在写入 Slot B ... OK',
+        '正在写入 Slot A ... OK'
+      ], boards: demoBoards, version:'v1.0.25', buildCommit:'165827ec'
+    });
+    if (!params.has('done')) {
+      S.progress = 58; S.busy = true; run = {done:3, active:4, error:false, success:false};
+      if (timer.handle) clearInterval(timer.handle);
+      timer.start = Date.now() - 7000;
+      timer.handle = setInterval(updateTimer, 500);
+      applyBusy(); updateHero(); renderSteps(); updateSide();
+    }
+  }
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
+
+})();
+</script>
+</body>
+</html>
